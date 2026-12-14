@@ -63,3 +63,14 @@ Before any "config is the whole truth" mode:
   shown and confirmed first.
 - **Optional pacman hook** (`/etc/pacman.d/hooks/`) logging installs made
   outside ms, so `ms adopt` picks them up.
+
+## Problems
+
+### Folding in `ms` can hide what needs attention
+
+`ms` shows only the first 3 parts under a label, then `... N more`. If one of
+the hidden parts is the one that's not done, the label says `not done` but the
+cause is behind the `...`, and you have to run `ms <label>` to find it.
+
+Fix for later: fold only the parts that are done, and always show the ones that
+aren't (`... 4 more, all done`).
