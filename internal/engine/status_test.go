@@ -2,6 +2,7 @@ package engine
 
 import (
 	"context"
+	"fmt"
 	"slices"
 	"strings"
 	"testing"
@@ -49,7 +50,7 @@ func TestList(t *testing.T) {
 	}
 	var out strings.Builder
 	e := &Engine{Shell: sh, Out: &out}
-	if err := e.List(context.Background(), virtLabels()); err != nil {
+	if err := e.List(context.Background(), virtLabels(), nil, true); err != nil {
 		t.Fatal(err)
 	}
 	want := `gammastep          done
@@ -76,7 +77,7 @@ virtualization     not done
 func TestStatusNotDoneWhenANeedIsNot(t *testing.T) {
 	sh := &countingShell{done: map[string]bool{"n": true}, calls: map[string]int{}}
 	e := &Engine{Shell: sh}
-	got := e.Statuses(context.Background(), virtLabels())["nvim"]
+	got := e.Statuses(context.Background(), virtLabels(), []string{"nvim"})["nvim"]
 	if got.Done || got.String() != "not done" {
 		t.Fatalf("got %+v (%s)", got, got)
 	}
@@ -88,8 +89,66 @@ func TestListRejectsCycles(t *testing.T) {
 	err := e.List(context.Background(), map[string]Label{
 		"a": {Name: "a", Needs: []string{"b"}},
 		"b": {Name: "b", Needs: []string{"a"}},
-	})
+	}, nil, true)
 	if err == nil || !strings.Contains(err.Error(), "cycle") {
+		t.Fatalf("got %v", err)
+	}
+}
+
+// bigLabels is a root "big" needing n parts named p1..pn, all done.
+func bigLabels(n int) (map[string]Label, *countingShell) {
+	ls := map[string]Label{"big": {Name: "big"}}
+	sh := &countingShell{done: map[string]bool{}, calls: map[string]int{}}
+	big := ls["big"]
+	for i := 1; i <= n; i++ {
+		name := fmt.Sprintf("p%d", i)
+		ls[name] = Label{Name: name, Steps: []Step{{Check: name, Run: "x"}}}
+		sh.done[name] = true
+		big.Needs = append(big.Needs, name)
+	}
+	ls["big"] = big
+	return ls, sh
+}
+
+func TestListFolds(t *testing.T) {
+	for _, tc := range []struct {
+		parts int
+		fold  bool
+		want  string
+	}{
+		// 4 parts: "... 1 more" would save nothing, so all are shown
+		{4, true, "big     done\n  p1    done\n  p2    done\n  p3    done\n  p4    done\n"},
+		{5, true, "big     done\n  p1    done\n  p2    done\n  p3    done\n  ... 2 more\n"},
+		{5, false, "big     done\n  p1    done\n  p2    done\n  p3    done\n  p4    done\n  p5    done\n"},
+	} {
+		ls, sh := bigLabels(tc.parts)
+		var out strings.Builder
+		e := &Engine{Shell: sh, Out: &out}
+		if err := e.List(context.Background(), ls, nil, tc.fold); err != nil {
+			t.Fatal(err)
+		}
+		if out.String() != tc.want {
+			t.Errorf("%d parts, fold %v: got:\n%s\nwant:\n%s", tc.parts, tc.fold, out.String(), tc.want)
+		}
+	}
+}
+
+func TestListNamedLabel(t *testing.T) {
+	sh := &countingShell{done: map[string]bool{"q": true}, calls: map[string]int{}}
+	var out strings.Builder
+	e := &Engine{Shell: sh, Out: &out}
+	if err := e.List(context.Background(), virtLabels(), []string{"libvirt"}, false); err != nil {
+		t.Fatal(err)
+	}
+	want := "libvirt            not done\n  qemu             done\n"
+	if out.String() != want {
+		t.Fatalf("got:\n%s\nwant:\n%s", out.String(), want)
+	}
+	if sh.calls["g"] != 0 {
+		t.Error("checked gammastep, which libvirt doesn't need")
+	}
+	err := e.List(context.Background(), virtLabels(), []string{"nope"}, false)
+	if err == nil || !strings.Contains(err.Error(), `unknown label "nope"`) {
 		t.Fatalf("got %v", err)
 	}
 }

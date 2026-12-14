@@ -41,9 +41,10 @@ func Roots(labels map[string]Label) []string {
 	return roots
 }
 
-// Statuses runs the checks of every label, each once. Steps without a check
-// can't be checked and don't count. Labels must be valid (see Order).
-func (e *Engine) Statuses(ctx context.Context, labels map[string]Label) map[string]Status {
+// Statuses runs the checks of names and everything they need, each once.
+// Steps without a check can't be checked and don't count. Labels must be
+// valid (see Order).
+func (e *Engine) Statuses(ctx context.Context, labels map[string]Label, names []string) map[string]Status {
 	out := map[string]Status{}
 	var visit func(name string) Status
 	visit = func(name string) Status {
@@ -69,15 +70,19 @@ func (e *Engine) Statuses(ctx context.Context, labels map[string]Label) map[stri
 		out[name] = s
 		return s
 	}
-	for name := range labels {
+	for _, name := range names {
 		visit(name)
 	}
 	return out
 }
 
-// List prints each root label with its status, and under it everything it
-// pulls in, in the order they'd be applied.
-func (e *Engine) List(ctx context.Context, labels map[string]Label) error {
+// foldAt is how many parts List shows under a label when folding.
+const foldAt = 3
+
+// List prints each of names (all roots when empty) with its status, and under
+// it everything it pulls in, in the order they'd be applied. With fold, only
+// the first foldAt parts are shown, when hiding the rest saves lines.
+func (e *Engine) List(ctx context.Context, labels map[string]Label, names []string, fold bool) error {
 	all := make([]string, 0, len(labels))
 	for name := range labels {
 		all = append(all, name)
@@ -85,17 +90,30 @@ func (e *Engine) List(ctx context.Context, labels map[string]Label) error {
 	if _, err := Order(labels, all); err != nil {
 		return err
 	}
+	if len(names) == 0 {
+		names = Roots(labels)
+	} else if _, err := Order(labels, names); err != nil {
+		return err
+	}
 	width := 0
 	for name := range labels {
 		width = max(width, len(name)+2)
 	}
 
-	status := e.Statuses(ctx, labels)
-	for _, root := range Roots(labels) {
-		fmt.Fprintf(e.Out, "%-*s   %s\n", width, root, status[root])
-		order, _ := Order(labels, []string{root})
-		for _, l := range order[:len(order)-1] {
+	status := e.Statuses(ctx, labels, names)
+	for _, name := range names {
+		fmt.Fprintf(e.Out, "%-*s   %s\n", width, name, status[name])
+		order, _ := Order(labels, []string{name})
+		parts := order[:len(order)-1]
+		hidden := 0
+		if fold && len(parts) > foldAt+1 {
+			parts, hidden = parts[:foldAt], len(parts)-foldAt
+		}
+		for _, l := range parts {
 			fmt.Fprintf(e.Out, "  %-*s   %s\n", width-2, l.Name, status[l.Name])
+		}
+		if hidden > 0 {
+			fmt.Fprintf(e.Out, "  ... %d more\n", hidden)
 		}
 	}
 	return nil
