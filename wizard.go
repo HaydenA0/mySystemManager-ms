@@ -93,40 +93,45 @@ func (p *packages) askNeeds(name string) ([]string, error) {
 		if err != nil {
 			return nil, err
 		}
-		needs, ok := strings.Fields(answer), true
-		for _, n := range needs {
-			if _, exists := p.labels[n]; exists {
-				continue
-			}
-			if n == name {
-				p.fail("%s can't need itself", n)
-				ok = false
-				break
-			}
-			if _, err := pacman.Find(n); err != nil {
-				p.fail("%s is neither a label nor a pacman package", n)
-				ok = false
-				break
-			}
-			add, err := p.confirm(n+" isn't a label, but it's a pacman package: add it?", true)
-			if err != nil {
-				return nil, err
-			}
-			if !add {
-				ok = false
-				break
-			}
-			file, err := labels.Create(p.dir, n, labels.PackageText(n))
-			if err != nil {
-				return nil, err
-			}
-			p.labels[n] = packageLabel(n)
-			p.ok("created %s", file)
+		needs := strings.Fields(answer)
+		ok, err := p.resolveNeeds(name, needs)
+		if err != nil {
+			return nil, err
 		}
 		if ok {
 			return needs, nil
 		}
 	}
+}
+
+// resolveNeeds makes sure each of needs is a label, offering to add the ones
+// that are pacman packages. ok is false, with the reason shown, when one
+// can't be.
+func (p *packages) resolveNeeds(name string, needs []string) (ok bool, err error) {
+	for _, n := range needs {
+		if _, exists := p.labels[n]; exists {
+			continue
+		}
+		if n == name {
+			p.fail("%s can't need itself", n)
+			return false, nil
+		}
+		if _, err := pacman.Find(n); err != nil {
+			p.fail("%s is neither a label nor a pacman package", n)
+			return false, nil
+		}
+		add, err := p.confirm(n+" isn't a label, but it's a pacman package: add it?", true)
+		if err != nil || !add {
+			return false, err
+		}
+		file, err := labels.Create(p.dir, n, labels.PackageText(n))
+		if err != nil {
+			return false, err
+		}
+		p.labels[n] = packageLabel(n)
+		p.ok("created %s", file)
+	}
+	return true, nil
 }
 
 // askRepo asks for the source repo until it is one git can read.
@@ -158,7 +163,8 @@ func sourceTemplate(name string, needs []string, repo, dir string) string {
 	if len(needs) > 0 {
 		fmt.Fprintf(&b, "needs: %s\n", strings.Join(needs, " "))
 	}
-	fmt.Fprintf(&b, "clone: %s %s\n\n", repo, dir)
+	fmt.Fprintf(&b, "clone: %s %s\n", repo, dir)
+	b.WriteString("# needs: can still change here; new packages are offered when you save\n\n")
 	fmt.Fprintf(&b, "# Below, $ROOT is the project root: %s\n", dir)
 	b.WriteString("# Commands run from $ROOT. Write how to install it: check says how ms\n")
 	b.WriteString("# knows it's done (without one, the step runs every time), run what to do.\n\n")
@@ -189,15 +195,19 @@ func (p *packages) edit(name, text string) (string, error) {
 		}
 		text = string(b)
 		l, err := labels.Parse(name, name, strings.NewReader(text))
-		if err == nil {
+		if err != nil {
+			p.fail("%v", err)
+		} else if ok, err := p.resolveNeeds(name, l.Needs); err != nil {
+			return "", err
+		} else if ok {
 			all := maps.Clone(p.labels)
 			all[name] = l
-			_, err = engine.Order(all, []string{name})
+			if _, err := engine.Order(all, []string{name}); err != nil {
+				p.fail("%v", err)
+			} else {
+				return text, nil
+			}
 		}
-		if err == nil {
-			return text, nil
-		}
-		p.fail("%v", err)
 		if again, err := p.confirm("edit it again?", true); err != nil || !again {
 			return "", err
 		}
