@@ -13,7 +13,7 @@ import (
 	"mysystem-ms/internal/labels"
 )
 
-const usage = `usage: ms init <repo>             make ~/.config a clone of your dotfiles repo
+const usage = `usage: ms init <owner/repo>       make ~/.config a clone of your GitHub dotfiles repo
        ms [-a]                    list labels and their status (-a: unfold)
        ms <label>...             list labels with all their parts
        ms [-v] plan|install <label>...
@@ -62,7 +62,11 @@ func run(args []string, unfold, verbose bool) error {
 	}
 	// before loading labels: on a new machine, init is what brings them
 	if len(args) > 0 && args[0] == "init" {
-		return dotfiles.Init(args[1], config, os.Stdin, os.Stdout)
+		url, err := dotfiles.RepoURL(args[1])
+		if err != nil {
+			return err
+		}
+		return dotfiles.Init(url, config, os.Stdin, os.Stdout)
 	}
 	dir := filepath.Join(config, "mysystem", "labels")
 	if err != nil {

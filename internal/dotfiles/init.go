@@ -15,6 +15,21 @@ import (
 	"time"
 )
 
+// RepoURL turns the repo given to ms init into a url: owner/repo is a GitHub
+// repo, cloned over HTTPS; anything else is used as it is.
+func RepoURL(repo string) (string, error) {
+	switch {
+	case strings.Contains(repo, "://"), strings.HasPrefix(repo, "git@"),
+		strings.HasPrefix(repo, "/"), strings.HasPrefix(repo, "."):
+		return repo, nil
+	case ownerRepo.MatchString(repo):
+		return "https://github.com/" + strings.TrimSuffix(repo, ".git") + ".git", nil
+	}
+	return "", fmt.Errorf("%q is not a repo: want owner/repo, like HaydenA0/dotfiles", repo)
+}
+
+var ownerRepo = regexp.MustCompile(`^[\w.-]+/[\w.-]+$`)
+
 // Init makes dir a clone of url. The repo is cloned without its files, its
 // .git is moved into dir, then each top-level folder or file of the repo is
 // put in place. One that already exists in dir is overwritten or skipped, as
@@ -31,6 +46,9 @@ func Init(url, dir string, in io.Reader, out io.Writer) error {
 			return nil
 		}
 		return fmt.Errorf("%s is already a git repo (origin %q)", dir, origin)
+	}
+	if err := reachable(url); err != nil {
+		return err
 	}
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return err
@@ -139,12 +157,41 @@ func sshURL(url string) string {
 	return "git@github.com:" + m[1] + "/" + m[2] + ".git"
 }
 
-// git runs git, in dir unless it is "", and returns its trimmed output.
-func git(dir string, args ...string) (string, error) {
+// reachable checks that url is a repo git can read, with a clear message if
+// not, instead of git's.
+func reachable(url string) error {
+	out, err := command("", "ls-remote", url, "HEAD").CombinedOutput()
+	msg := string(out)
+	switch {
+	case err == nil && strings.TrimSpace(msg) == "":
+		return fmt.Errorf("the repo %s is empty", url)
+	case err == nil:
+		return nil
+	case strings.Contains(msg, "Could not resolve host"), strings.Contains(msg, "Failed to connect"),
+		strings.Contains(msg, "Network is unreachable"):
+		return fmt.Errorf("can't reach %s: check the network", url)
+	// GitHub asks for a login for a repo that doesn't exist, as for a
+	// private one; with prompts off, that is "could not read Username"
+	case strings.Contains(msg, "not found"), strings.Contains(msg, "could not read Username"),
+		strings.Contains(msg, "Authentication failed"), strings.Contains(msg, "does not appear to be a git repository"):
+		return fmt.Errorf("no repo at %s: check the name (or it is private)", url)
+	}
+	return fmt.Errorf("can't read %s:\n%s", url, strings.TrimSpace(msg))
+}
+
+// command is git with args, in dir unless it is "", never asking for a login.
+func command(dir string, args ...string) *exec.Cmd {
 	if dir != "" {
 		args = append([]string{"-C", dir}, args...)
 	}
-	out, err := exec.Command("git", args...).CombinedOutput()
+	c := exec.Command("git", args...)
+	c.Env = append(os.Environ(), "GIT_TERMINAL_PROMPT=0")
+	return c
+}
+
+// git runs git, in dir unless it is "", and returns its trimmed output.
+func git(dir string, args ...string) (string, error) {
+	out, err := command(dir, args...).CombinedOutput()
 	if err != nil {
 		return "", fmt.Errorf("git %s: %w\n%s", strings.Join(args, " "), err, out)
 	}

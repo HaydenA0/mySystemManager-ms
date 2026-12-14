@@ -169,3 +169,32 @@ func TestSSHURL(t *testing.T) {
 		}
 	}
 }
+
+func TestRepoURL(t *testing.T) {
+	for repo, want := range map[string]string{
+		"HaydenA0/dotfiles":                    "https://github.com/HaydenA0/dotfiles.git",
+		"HaydenA0/dotfiles.git":                "https://github.com/HaydenA0/dotfiles.git",
+		"https://github.com/HaydenA0/dotfiles": "https://github.com/HaydenA0/dotfiles",
+		"git@github.com:HaydenA0/dotfiles.git": "git@github.com:HaydenA0/dotfiles.git",
+		"/srv/dotfiles":                        "/srv/dotfiles",
+		"dotfiles":                             "",
+		"a/b/c":                                "",
+	} {
+		got, err := RepoURL(repo)
+		if got != want || (want == "") != (err != nil) {
+			t.Errorf("%s: got %q, %v; want %q", repo, got, err, want)
+		}
+	}
+}
+
+func TestInitChecksTheRepoFirst(t *testing.T) {
+	config := filepath.Join(t.TempDir(), ".config")
+	missing := filepath.Join(t.TempDir(), "nope")
+	err := Init(missing, config, strings.NewReader(""), &strings.Builder{})
+	if err == nil || !strings.Contains(err.Error(), "no repo at") {
+		t.Fatalf("got %v", err)
+	}
+	if _, err := os.Stat(config); err == nil {
+		t.Error("created the config folder for a repo that doesn't exist")
+	}
+}
