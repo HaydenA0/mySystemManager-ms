@@ -205,3 +205,22 @@ func TestColorOnlyWhenAsked(t *testing.T) {
 		}
 	}
 }
+
+func TestStepRootRunsFromIt(t *testing.T) {
+	sh := &outputShell{}
+	var out strings.Builder
+	e := &Engine{Shell: sh, Out: &out}
+	err := e.Apply(context.Background(), []Label{{Name: "mitt", Steps: []Step{
+		{Run: "./install.sh", Root: "/home/me/dev/it's"},
+	}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := "export ROOT='/home/me/dev/it'\\''s'\ncd \"$ROOT\"\n./install.sh"
+	if len(sh.ran) != 1 || sh.ran[0] != want {
+		t.Fatalf("ran %q, want %q", sh.ran, want)
+	}
+	if !strings.Contains(out.String(), "▶ run        ./install.sh\n") {
+		t.Fatalf("shown:\n%s", out.String())
+	}
+}

@@ -9,6 +9,12 @@
 // needs: lists labels to apply first. Each run: is one step, and the check:
 // just before it belongs to it; a run: with no check: always runs. Indented
 // lines continue the previous keyword, one command per line.
+//
+//	clone: HaydenA0/Mitt-Git- ~/dev/projects/Mitt-Git-
+//
+// clone: is a step that clones a repo (owner/repo on GitHub, or a url) into a
+// folder if it isn't there, pulling over HTTPS and pushing over SSH. The
+// steps after it run from that folder, with $ROOT set to it.
 package labels
 
 import (
@@ -19,6 +25,7 @@ import (
 	"path/filepath"
 	"strings"
 
+	"mysystem-ms/internal/dotfiles"
 	"mysystem-ms/internal/engine"
 )
 
@@ -48,6 +55,32 @@ func LoadDir(dir string) (map[string]engine.Label, error) {
 	return out, nil
 }
 
+// cloneStep clones url into dir unless it is a repo already. git never asks
+// for a login: a missing repo fails with a message instead.
+func cloneStep(url, dir string) engine.Step {
+	run := fmt.Sprintf("GIT_TERMINAL_PROMPT=0 git clone %s %s", url, dir)
+	if push := dotfiles.SSHURL(url); push != "" {
+		run += fmt.Sprintf("\ngit -C %s remote set-url --push origin %s", dir, push)
+	}
+	return engine.Step{Check: fmt.Sprintf("test -d %s/.git", dir), Run: run}
+}
+
+// expandHome turns a leading ~ into the home folder; the path must then be
+// absolute, and fit in a command without quoting.
+func expandHome(path string) (string, error) {
+	if path == "~" || strings.HasPrefix(path, "~/") {
+		home, err := os.UserHomeDir()
+		if err != nil {
+			return "", err
+		}
+		path = home + path[1:]
+	}
+	if !filepath.IsAbs(path) || strings.ContainsAny(path, " '\"$`\\;&|<>()*?[]{}") {
+		return "", fmt.Errorf("%q: want an absolute folder (or ~/...) without spaces or special characters", path)
+	}
+	return filepath.Clean(path), nil
+}
+
 // entry is one keyword with its value and continuation lines.
 type entry struct {
 	key   string
@@ -65,6 +98,7 @@ func Parse(path, name string, r io.Reader) (engine.Label, error) {
 	l := engine.Label{Name: name}
 	var check *entry
 	seenNeeds := false
+	root := "" // the folder of clone:, once seen
 	for _, e := range entries {
 		errf := func(format string, a ...any) error {
 			return fmt.Errorf("%s:%d: %s", path, e.line, fmt.Sprintf(format, a...))
@@ -90,14 +124,33 @@ func Parse(path, name string, r io.Reader) (engine.Label, error) {
 			if len(e.lines) == 0 {
 				return l, errf("empty run:")
 			}
-			s := engine.Step{Run: strings.Join(e.lines, "\n")}
+			s := engine.Step{Run: strings.Join(e.lines, "\n"), Root: root}
 			if check != nil {
 				s.Check = strings.Join(check.lines, "\n")
 				check = nil
 			}
 			l.Steps = append(l.Steps, s)
+		case "clone":
+			if root != "" {
+				return l, errf("clone: given twice")
+			}
+			if check != nil {
+				return l, errf("clone: after a check: with no run:")
+			}
+			f := strings.Fields(strings.Join(e.lines, " "))
+			if len(f) != 2 {
+				return l, errf("want clone: owner/repo folder")
+			}
+			url, err := dotfiles.RepoURL(f[0])
+			if err != nil {
+				return l, errf("%v", err)
+			}
+			if root, err = expandHome(f[1]); err != nil {
+				return l, errf("%v", err)
+			}
+			l.Steps = append(l.Steps, cloneStep(url, root))
 		default:
-			return l, errf("unknown keyword %q (want needs:, check: or run:)", e.key)
+			return l, errf("unknown keyword %q (want needs:, clone:, check: or run:)", e.key)
 		}
 	}
 	if check != nil {

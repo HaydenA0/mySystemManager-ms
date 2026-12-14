@@ -121,3 +121,50 @@ func TestCreatePackageLabel(t *testing.T) {
 		t.Fatalf("file changed: %q", b)
 	}
 }
+
+func TestParseClone(t *testing.T) {
+	home, _ := os.UserHomeDir()
+	src := `needs: git go
+clone: HaydenA0/Mitt-Git- ~/dev/projects/Mitt-Git-
+
+check: command -v mitt
+run:   ./install.sh
+`
+	got, err := Parse("mitt", "mitt", strings.NewReader(src))
+	if err != nil {
+		t.Fatal(err)
+	}
+	root := home + "/dev/projects/Mitt-Git-"
+	want := engine.Label{
+		Name:  "mitt",
+		Needs: []string{"git", "go"},
+		Steps: []engine.Step{
+			{
+				Check: "test -d " + root + "/.git",
+				Run: "GIT_TERMINAL_PROMPT=0 git clone https://github.com/HaydenA0/Mitt-Git-.git " + root +
+					"\ngit -C " + root + " remote set-url --push origin git@github.com:HaydenA0/Mitt-Git-.git",
+			},
+			{Check: "command -v mitt", Run: "./install.sh", Root: root},
+		},
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("got  %#v\nwant %#v", got, want)
+	}
+}
+
+func TestParseCloneErrors(t *testing.T) {
+	for _, tc := range []struct{ src, want string }{
+		{"clone: HaydenA0/x\n", "want clone: owner/repo folder"},
+		{"clone: nope ~/x\n", `"nope" is not a repo`},
+		{"clone: a/b dev/x\n", "want an absolute folder"},
+		{"clone: a/b ~/my dir\n", "want clone: owner/repo folder"},
+		{"clone: a/b ~/$(id)\n", "without spaces or special characters"},
+		{"clone: a/b ~/x\nclone: a/c ~/y\n", "f:2: clone: given twice"},
+		{"check: x\nclone: a/b ~/x\nrun: y\n", "clone: after a check: with no run:"},
+	} {
+		_, err := Parse("f", "f", strings.NewReader(tc.src))
+		if err == nil || !strings.Contains(err.Error(), tc.want) {
+			t.Errorf("%q: got %v, want %q", tc.src, err, tc.want)
+		}
+	}
+}

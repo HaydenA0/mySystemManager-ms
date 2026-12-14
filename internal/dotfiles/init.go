@@ -62,7 +62,7 @@ func Init(repo, dir string, in io.Reader, out io.Writer, installGit func() error
 			if done, err = alreadyCloned(url, dir, out); done || err != nil {
 				return err
 			}
-			err = reachable(url)
+			err = Reachable(url)
 		}
 		if err == nil {
 			break
@@ -94,7 +94,7 @@ func Init(repo, dir string, in io.Reader, out io.Writer, installGit func() error
 	if _, err := git(dir, "reset", "--quiet"); err != nil {
 		return err
 	}
-	if push := sshURL(url); push != "" {
+	if push := SSHURL(url); push != "" {
 		if _, err := git(dir, "remote", "set-url", "--push", "origin", push); err != nil {
 			return err
 		}
@@ -155,7 +155,7 @@ func alreadyCloned(url, dir string, out io.Writer) (bool, error) {
 		return false, nil
 	}
 	origin, _ := git(dir, "remote", "get-url", "origin")
-	if origin == url || origin == sshURL(url) {
+	if origin == url || origin == SSHURL(url) {
 		fmt.Fprintf(out, "%s is already a clone of %s\n", dir, url)
 		return true, nil
 	}
@@ -199,10 +199,10 @@ func ask(in *bufio.Reader, out io.Writer, name string) (bool, error) {
 
 var githubHTTPS = regexp.MustCompile(`^https://github\.com/([^/]+)/([^/]+?)(\.git)?/?$`)
 
-// sshURL is the SSH address of a GitHub HTTPS url, or "" for other urls.
+// SSHURL is the SSH address of a GitHub HTTPS url, or "" for other urls.
 // Cloning over HTTPS needs no login; pushing over SSH works once a key is set
 // up.
-func sshURL(url string) string {
+func SSHURL(url string) string {
 	m := githubHTTPS.FindStringSubmatch(url)
 	if m == nil {
 		return ""
@@ -210,9 +210,9 @@ func sshURL(url string) string {
 	return "git@github.com:" + m[1] + "/" + m[2] + ".git"
 }
 
-// reachable checks that url is a repo git can read, with a clear message if
+// Reachable checks that url is a repo git can read, with a clear message if
 // not, instead of git's.
-func reachable(url string) error {
+func Reachable(url string) error {
 	out, err := command("", "ls-remote", url, "HEAD").CombinedOutput()
 	msg := string(out)
 	switch {

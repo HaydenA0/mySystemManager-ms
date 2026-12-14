@@ -93,10 +93,11 @@ func percent(line string) (int, bool) {
 
 var spinner = []rune("⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏")
 
-// runLive runs cmd with its output going to p, while redrawing two lines in
-// place: the command with a spinner and the time taken, and under it the
-// latest line of output. Both lines are cleared when it ends.
-func (e *Engine) runLive(ctx context.Context, cmd string, p *progress) error {
+// runLive runs script, shown as cmd, with its output going to p, while
+// redrawing two lines in place: the command with a spinner and the time
+// taken, and under it the latest line of output. Both lines are cleared when
+// it ends.
+func (e *Engine) runLive(ctx context.Context, cmd, script string, p *progress) error {
 	stop := make(chan struct{})
 	stopped := make(chan struct{})
 	go func() {
@@ -117,7 +118,7 @@ func (e *Engine) runLive(ctx context.Context, cmd string, p *progress) error {
 			}
 		}
 	}()
-	err := e.Shell.Run(ctx, cmd, p)
+	err := e.Shell.Run(ctx, script, p)
 	close(stop)
 	<-stopped
 	return err

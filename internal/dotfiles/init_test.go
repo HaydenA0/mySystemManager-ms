@@ -164,7 +164,7 @@ func TestSSHURL(t *testing.T) {
 		"git@github.com:HaydenA0/MyDotFiles.git":     "",
 		"https://gitlab.com/someone/dots.git":        "",
 	} {
-		if got := sshURL(url); got != want {
+		if got := SSHURL(url); got != want {
 			t.Errorf("%s: got %q, want %q", url, got, want)
 		}
 	}

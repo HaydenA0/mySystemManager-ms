@@ -16,6 +16,20 @@ import (
 type Step struct {
 	Check string
 	Run   string
+	Root  string // when set, both run from this folder, with $ROOT set to it
+}
+
+// script is cmd as the shell runs it: from s.Root, when the step has one.
+func (s Step) script(cmd string) string {
+	if s.Root == "" {
+		return cmd
+	}
+	return "export ROOT=" + quote(s.Root) + "\ncd \"$ROOT\"\n" + cmd
+}
+
+// quote makes s a single shell word.
+func quote(s string) string {
+	return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'"
 }
 
 // Label is a named thing to have on the system (qemu, nvim, virtualization).
@@ -120,7 +134,7 @@ func (e *Engine) step(ctx context.Context, s Step) error {
 		return ErrInterrupted
 	}
 	if s.Check != "" {
-		err := e.Shell.Run(ctx, s.Check, nil)
+		err := e.Shell.Run(ctx, s.script(s.Check), nil)
 		// an interrupted check fails, but that says nothing about the system
 		if ctx.Err() != nil {
 			return ErrInterrupted
@@ -134,7 +148,7 @@ func (e *Engine) step(ctx context.Context, s Step) error {
 		e.report(cyan, "○ would run", s.Run)
 		return nil
 	}
-	p, err := e.run(ctx, s.Run)
+	p, err := e.run(ctx, s.Run, s.script(s.Run))
 	if ctx.Err() != nil {
 		return ErrInterrupted
 	}
@@ -143,7 +157,7 @@ func (e *Engine) step(ctx context.Context, s Step) error {
 		return fmt.Errorf("step failed: %w", err)
 	}
 	if s.Check != "" {
-		err := e.Shell.Run(ctx, s.Check, nil)
+		err := e.Shell.Run(ctx, s.script(s.Check), nil)
 		if ctx.Err() != nil {
 			return ErrInterrupted
 		}
@@ -157,9 +171,10 @@ func (e *Engine) step(ctx context.Context, s Step) error {
 
 var sudo = regexp.MustCompile(`\bsudo\b`)
 
-// run runs a step's command, its output shown as Live, Verbose or neither
-// says. The returned progress holds the output; it is nil with Verbose.
-func (e *Engine) run(ctx context.Context, cmd string) (*progress, error) {
+// run runs a step's command, shown as cmd and run as script, its output shown
+// as Live, Verbose or neither says. The returned progress holds the output; it
+// is nil with Verbose.
+func (e *Engine) run(ctx context.Context, cmd, script string) (*progress, error) {
 	if e.Log != nil {
 		fmt.Fprintf(e.Log, "\n== %s\n", cmd)
 	}
@@ -169,13 +184,13 @@ func (e *Engine) run(ctx context.Context, cmd string) (*progress, error) {
 		if e.Log != nil {
 			out = io.MultiWriter(e.Out, e.Log)
 		}
-		return nil, e.Shell.Run(ctx, cmd, out)
+		return nil, e.Shell.Run(ctx, script, out)
 	}
 
 	p := &progress{log: e.Log}
 	if !e.Live {
 		e.report(yellow, "▶ run", cmd)
-		return p, e.Shell.Run(ctx, cmd, p)
+		return p, e.Shell.Run(ctx, script, p)
 	}
 	if sudo.MatchString(cmd) {
 		// ask for the password now: the live view would draw over sudo's prompt
@@ -183,7 +198,7 @@ func (e *Engine) run(ctx context.Context, cmd string) (*progress, error) {
 			return p, fmt.Errorf("sudo: %w", err)
 		}
 	}
-	err := e.runLive(ctx, cmd, p)
+	err := e.runLive(ctx, cmd, script, p)
 	if err != nil {
 		e.report(red, "✗ failed", cmd)
 	} else {
