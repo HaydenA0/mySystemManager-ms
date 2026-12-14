@@ -13,17 +13,19 @@ import (
 )
 
 func main() {
-	if len(os.Args) < 3 || (os.Args[1] != "plan" && os.Args[1] != "install") {
-		fmt.Fprintln(os.Stderr, "usage: ms plan|install <label>...")
+	args := os.Args[1:]
+	if len(args) == 1 || (len(args) > 1 && args[0] != "plan" && args[0] != "install") {
+		fmt.Fprintln(os.Stderr, "usage: ms                         list labels and their status")
+		fmt.Fprintln(os.Stderr, "       ms plan|install <label>...")
 		os.Exit(2)
 	}
-	if err := run(os.Args[1] == "plan", os.Args[2:]); err != nil {
+	if err := run(args); err != nil {
 		fmt.Fprintln(os.Stderr, "ms:", err)
 		os.Exit(1)
 	}
 }
 
-func run(dryRun bool, targets []string) error {
+func run(args []string) error {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
 	defer stop()
 
@@ -35,15 +37,23 @@ func run(dryRun bool, targets []string) error {
 	if err != nil {
 		return err
 	}
-	order, err := engine.Order(all, targets)
+	e := &engine.Engine{
+		Shell: engine.ExecShell{Stdin: os.Stdin, Stdout: os.Stdout, Stderr: os.Stderr},
+		Out:   os.Stdout,
+	}
+	if len(args) == 0 {
+		if len(all) == 0 {
+			fmt.Printf("no labels in %s\n", dir)
+			return nil
+		}
+		return e.List(ctx, all)
+	}
+
+	order, err := engine.Order(all, args[1:])
 	if err != nil {
 		return err
 	}
-	e := &engine.Engine{
-		Shell:  engine.ExecShell{Stdin: os.Stdin, Stdout: os.Stdout, Stderr: os.Stderr},
-		Out:    os.Stdout,
-		DryRun: dryRun,
-	}
+	e.DryRun = args[0] == "plan"
 	return e.Apply(ctx, order)
 }
 

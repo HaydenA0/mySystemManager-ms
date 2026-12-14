@@ -1,0 +1,102 @@
+package engine
+
+import (
+	"context"
+	"fmt"
+	"slices"
+)
+
+// Status is how much of a label is in place, from running its checks.
+type Status struct {
+	Done    bool // all own checks pass and everything it needs is done
+	Passed  int  // own steps whose check passes
+	Checked int  // own steps that have a check
+}
+
+func (s Status) String() string {
+	switch {
+	case s.Done:
+		return "done"
+	case s.Passed > 0 && s.Passed < s.Checked:
+		return fmt.Sprintf("not done (%d of %d steps)", s.Passed, s.Checked)
+	}
+	return "not done"
+}
+
+// Roots returns the labels nothing else needs, sorted by name.
+func Roots(labels map[string]Label) []string {
+	needed := map[string]bool{}
+	for _, l := range labels {
+		for _, n := range l.Needs {
+			needed[n] = true
+		}
+	}
+	var roots []string
+	for name := range labels {
+		if !needed[name] {
+			roots = append(roots, name)
+		}
+	}
+	slices.Sort(roots)
+	return roots
+}
+
+// Statuses runs the checks of every label, each once. Steps without a check
+// can't be checked and don't count. Labels must be valid (see Order).
+func (e *Engine) Statuses(ctx context.Context, labels map[string]Label) map[string]Status {
+	out := map[string]Status{}
+	var visit func(name string) Status
+	visit = func(name string) Status {
+		if s, ok := out[name]; ok {
+			return s
+		}
+		var s Status
+		for _, st := range labels[name].Steps {
+			if st.Check == "" {
+				continue
+			}
+			s.Checked++
+			if e.Shell.Run(ctx, st.Check, true) == nil {
+				s.Passed++
+			}
+		}
+		s.Done = s.Passed == s.Checked
+		for _, n := range labels[name].Needs {
+			if !visit(n).Done {
+				s.Done = false
+			}
+		}
+		out[name] = s
+		return s
+	}
+	for name := range labels {
+		visit(name)
+	}
+	return out
+}
+
+// List prints each root label with its status, and under it everything it
+// pulls in, in the order they'd be applied.
+func (e *Engine) List(ctx context.Context, labels map[string]Label) error {
+	all := make([]string, 0, len(labels))
+	for name := range labels {
+		all = append(all, name)
+	}
+	if _, err := Order(labels, all); err != nil {
+		return err
+	}
+	width := 0
+	for name := range labels {
+		width = max(width, len(name)+2)
+	}
+
+	status := e.Statuses(ctx, labels)
+	for _, root := range Roots(labels) {
+		fmt.Fprintf(e.Out, "%-*s   %s\n", width, root, status[root])
+		order, _ := Order(labels, []string{root})
+		for _, l := range order[:len(order)-1] {
+			fmt.Fprintf(e.Out, "  %-*s   %s\n", width-2, l.Name, status[l.Name])
+		}
+	}
+	return nil
+}
