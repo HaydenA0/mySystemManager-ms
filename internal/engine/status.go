@@ -105,7 +105,7 @@ func (e *Engine) List(ctx context.Context, labels map[string]Label, names []stri
 		return ErrInterrupted
 	}
 	for _, name := range names {
-		fmt.Fprintf(e.Out, "%-*s   %s\n", width, name, status[name])
+		fmt.Fprintf(e.Out, "%s   %s\n", e.paint(bold, fmt.Sprintf("%-*s", width, name)), e.status(status[name]))
 		order, _ := Order(labels, []string{name})
 		parts := order[:len(order)-1]
 		hidden := 0
@@ -113,11 +113,23 @@ func (e *Engine) List(ctx context.Context, labels map[string]Label, names []stri
 			parts, hidden = parts[:foldAt], len(parts)-foldAt
 		}
 		for _, l := range parts {
-			fmt.Fprintf(e.Out, "  %-*s   %s\n", width-2, l.Name, status[l.Name])
+			fmt.Fprintf(e.Out, "  %-*s   %s\n", width-2, l.Name, e.status(status[l.Name]))
 		}
 		if hidden > 0 {
-			fmt.Fprintf(e.Out, "  ... %d more\n", hidden)
+			fmt.Fprintln(e.Out, e.paint(dim, fmt.Sprintf("  ... %d more", hidden)))
 		}
 	}
 	return nil
+}
+
+// status shows s with a mark: green when done, yellow when partly done, red
+// otherwise.
+func (e *Engine) status(s Status) string {
+	switch {
+	case s.Done:
+		return e.paint(green, "✓ "+s.String())
+	case s.Passed > 0:
+		return e.paint(yellow, "✗ "+s.String())
+	}
+	return e.paint(red, "✗ "+s.String())
 }

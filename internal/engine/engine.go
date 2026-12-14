@@ -79,11 +79,13 @@ func Order(labels map[string]Label, targets []string) ([]Label, error) {
 }
 
 // Engine applies labels through a Shell, reporting each step to Out.
-// With DryRun it only runs checks and reports what would run.
+// With DryRun it only runs checks and reports what would run; with Color the
+// report uses ANSI colors.
 type Engine struct {
 	Shell  Shell
 	Out    io.Writer
 	DryRun bool
+	Color  bool
 }
 
 // Apply applies labels in the given order (see Order), stopping at the first
@@ -92,7 +94,7 @@ type Engine struct {
 // left to finish and Apply stops before the next one.
 func (e *Engine) Apply(ctx context.Context, labels []Label) error {
 	for _, l := range labels {
-		fmt.Fprintln(e.Out, l.Name)
+		fmt.Fprintln(e.Out, e.paint(bold, l.Name))
 		for _, s := range l.Steps {
 			if err := e.step(ctx, s); err != nil {
 				return fmt.Errorf("%s: %w", l.Name, err)
@@ -116,15 +118,15 @@ func (e *Engine) step(ctx context.Context, s Step) error {
 			return ErrInterrupted
 		}
 		if err == nil {
-			e.report("ok", s.Check)
+			e.report(green, "✓ ok", s.Check)
 			return nil
 		}
 	}
 	if e.DryRun {
-		e.report("would run", s.Run)
+		e.report(cyan, "○ would run", s.Run)
 		return nil
 	}
-	e.report("run", s.Run)
+	e.report(yellow, "▶ run", s.Run)
 	err := e.Shell.Run(ctx, s.Run, false)
 	if ctx.Err() != nil {
 		return fmt.Errorf("%w (stopped during %q)", ErrInterrupted, s.Run)
@@ -146,7 +148,7 @@ func (e *Engine) step(ctx context.Context, s Step) error {
 
 // report prints a step's status and command, keeping the lines of a
 // multi-line command aligned.
-func (e *Engine) report(status, cmd string) {
-	cmd = strings.ReplaceAll(cmd, "\n", "\n"+strings.Repeat(" ", 13))
-	fmt.Fprintf(e.Out, "  %-9s  %s\n", status, cmd)
+func (e *Engine) report(style, status, cmd string) {
+	cmd = strings.ReplaceAll(cmd, "\n", "\n"+strings.Repeat(" ", 15))
+	fmt.Fprintf(e.Out, "  %s  %s\n", e.paint(style, fmt.Sprintf("%-11s", status)), cmd)
 }

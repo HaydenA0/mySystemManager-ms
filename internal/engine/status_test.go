@@ -53,13 +53,13 @@ func TestList(t *testing.T) {
 	if err := e.List(context.Background(), virtLabels(), nil, true); err != nil {
 		t.Fatal(err)
 	}
-	want := `gammastep          done
-nvim               done
-  dotfiles         done
-virtualization     not done
-  qemu             done
-  libvirt          not done (2 of 3 steps)
-  virt-manager     not done
+	want := `gammastep          ✓ done
+nvim               ✓ done
+  dotfiles         ✓ done
+virtualization     ✗ not done
+  qemu             ✓ done
+  libvirt          ✗ not done (2 of 3 steps)
+  virt-manager     ✗ not done
 `
 	if out.String() != want {
 		t.Fatalf("got:\n%s\nwant:\n%s", out.String(), want)
@@ -117,9 +117,9 @@ func TestListFolds(t *testing.T) {
 		want  string
 	}{
 		// 4 parts: "... 1 more" would save nothing, so all are shown
-		{4, true, "big     done\n  p1    done\n  p2    done\n  p3    done\n  p4    done\n"},
-		{5, true, "big     done\n  p1    done\n  p2    done\n  p3    done\n  ... 2 more\n"},
-		{5, false, "big     done\n  p1    done\n  p2    done\n  p3    done\n  p4    done\n  p5    done\n"},
+		{4, true, "big     ✓ done\n  p1    ✓ done\n  p2    ✓ done\n  p3    ✓ done\n  p4    ✓ done\n"},
+		{5, true, "big     ✓ done\n  p1    ✓ done\n  p2    ✓ done\n  p3    ✓ done\n  ... 2 more\n"},
+		{5, false, "big     ✓ done\n  p1    ✓ done\n  p2    ✓ done\n  p3    ✓ done\n  p4    ✓ done\n  p5    ✓ done\n"},
 	} {
 		ls, sh := bigLabels(tc.parts)
 		var out strings.Builder
@@ -140,7 +140,7 @@ func TestListNamedLabel(t *testing.T) {
 	if err := e.List(context.Background(), virtLabels(), []string{"libvirt"}, false); err != nil {
 		t.Fatal(err)
 	}
-	want := "libvirt            not done\n  qemu             done\n"
+	want := "libvirt            ✗ not done\n  qemu             ✓ done\n"
 	if out.String() != want {
 		t.Fatalf("got:\n%s\nwant:\n%s", out.String(), want)
 	}

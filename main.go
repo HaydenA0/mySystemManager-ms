@@ -21,7 +21,11 @@ func main() {
 		os.Exit(2)
 	}
 	if err := run(args); err != nil {
-		fmt.Fprintln(os.Stderr, "ms:", err)
+		msg := "ms: " + err.Error()
+		if colorFor(os.Stderr) {
+			msg = "\x1b[31m" + msg + "\x1b[0m"
+		}
+		fmt.Fprintln(os.Stderr, msg)
 		os.Exit(1)
 	}
 }
@@ -41,6 +45,7 @@ func run(args []string) error {
 	e := &engine.Engine{
 		Shell: engine.ExecShell{Stdin: os.Stdin, Stdout: os.Stdout, Stderr: os.Stderr},
 		Out:   os.Stdout,
+		Color: colorFor(os.Stdout),
 	}
 	if len(args) == 0 || args[0] == "-a" {
 		if len(all) == 0 {
@@ -75,4 +80,11 @@ func labelsDir() (string, error) {
 		return "", err
 	}
 	return filepath.Join(home, ".config", "mysystem", "labels"), nil
+}
+
+// colorFor reports whether to use colors on f: only on a terminal, and not
+// when NO_COLOR is set (https://no-color.org).
+func colorFor(f *os.File) bool {
+	fi, err := f.Stat()
+	return err == nil && fi.Mode()&os.ModeCharDevice != 0 && os.Getenv("NO_COLOR") == ""
 }

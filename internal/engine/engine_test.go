@@ -137,7 +137,7 @@ func TestDryRunNeverRuns(t *testing.T) {
 	if len(sh.ran) != 0 {
 		t.Fatalf("dry run ran %v", sh.ran)
 	}
-	if !strings.Contains(out.String(), "would run  pacman -S qemu-full") {
+	if !strings.Contains(out.String(), "○ would run  pacman -S qemu-full") {
 		t.Fatalf("output:\n%s", out.String())
 	}
 }
@@ -184,6 +184,24 @@ func TestApplyInterrupted(t *testing.T) {
 		}
 		if !slices.Equal(sh.ran, want) {
 			t.Errorf("interrupted at %q: ran %v, want %v", at, sh.ran, want)
+		}
+	}
+}
+
+func TestColorOnlyWhenAsked(t *testing.T) {
+	sh := &fakeShell{done: map[string]bool{"pacman -Q qemu-full": true}}
+	l := []Label{{Name: "qemu", Steps: []Step{{Check: "pacman -Q qemu-full", Run: "pacman -S qemu-full"}}}}
+	for _, color := range []bool{false, true} {
+		var out strings.Builder
+		e := &Engine{Shell: sh, Out: &out, Color: color}
+		if err := e.Apply(context.Background(), l); err != nil {
+			t.Fatal(err)
+		}
+		if got := strings.Contains(out.String(), "\x1b["); got != color {
+			t.Errorf("Color %v: output has colors %v:\n%q", color, got, out.String())
+		}
+		if !strings.Contains(out.String(), "✓ ok") {
+			t.Errorf("Color %v: no check mark:\n%q", color, out.String())
 		}
 	}
 }
