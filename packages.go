@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"cmp"
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -44,6 +45,12 @@ func (p *packages) add(names []string) error {
 	for _, n := range names {
 		if _, ok := p.labels[n]; ok {
 			return fmt.Errorf("%s is already a label; install it with: ms install %s", n, n)
+		}
+	}
+	// one name that isn't a package: a label of its own, made by asking
+	if len(names) == 1 && pacman.ValidName(names[0]) {
+		if _, err := pacman.Find(names[0]); err != nil {
+			return p.newLabel(names[0])
 		}
 	}
 	if err := p.describe(names); err != nil {
@@ -258,6 +265,16 @@ func (p *packages) describe(names []string) error {
 		fmt.Fprintf(p.out, "%s %s  %s  (%s)\n", i.Name, i.Version, i.Description, i.Size)
 	}
 	return nil
+}
+
+// line reads one answer, trimmed.
+func (p *packages) line() (string, error) {
+	s, err := p.in.ReadString('\n')
+	if err != nil && s == "" {
+		fmt.Fprintln(p.out)
+		return "", errors.New("no answer")
+	}
+	return strings.TrimSpace(s), nil
 }
 
 // confirm asks a yes/no question; just Enter means def. No answer at all
