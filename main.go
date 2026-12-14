@@ -8,11 +8,13 @@ import (
 	"path/filepath"
 	"strings"
 
+	"mysystem-ms/internal/dotfiles"
 	"mysystem-ms/internal/engine"
 	"mysystem-ms/internal/labels"
 )
 
-const usage = `usage: ms [-a]                    list labels and their status (-a: unfold)
+const usage = `usage: ms init <repo>             make ~/.config a clone of your dotfiles repo
+       ms [-a]                    list labels and their status (-a: unfold)
        ms <label>...             list labels with all their parts
        ms [-v] plan|install <label>...
                                  -v: show commands' output as they run`
@@ -32,7 +34,7 @@ func main() {
 		}
 		args = args[1:]
 	}
-	if len(args) == 1 && (args[0] == "plan" || args[0] == "install") {
+	if len(args) == 1 && (args[0] == "plan" || args[0] == "install") || len(args) > 0 && args[0] == "init" && len(args) != 2 {
 		fmt.Fprintln(os.Stderr, usage)
 		os.Exit(2)
 	}
@@ -54,7 +56,15 @@ func run(args []string, unfold, verbose bool) error {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
 	defer stop()
 
-	dir, err := labelsDir()
+	config, err := configDir()
+	if err != nil {
+		return err
+	}
+	// before loading labels: on a new machine, init is what brings them
+	if len(args) > 0 && args[0] == "init" {
+		return dotfiles.Init(args[1], config, os.Stdin, os.Stdout)
+	}
+	dir := filepath.Join(config, "mysystem", "labels")
 	if err != nil {
 		return err
 	}
@@ -116,11 +126,11 @@ func openLog() (*os.File, string, error) {
 	return f, path, err
 }
 
-// labelsDir is ~/.config/mysystem/labels.
-func labelsDir() (string, error) {
+// configDir is ~/.config.
+func configDir() (string, error) {
 	home, err := os.UserHomeDir()
 	if err != nil {
 		return "", err
 	}
-	return filepath.Join(home, ".config", "mysystem", "labels"), nil
+	return filepath.Join(home, ".config"), nil
 }
