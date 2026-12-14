@@ -20,3 +20,46 @@ run:   sed -i '/^#\[multilib\]/,/^#Include/ s/^#//' /etc/pacman.conf
 and could become a "line in file" helper instead.
 
 Only add a helper once the same pattern keeps showing up in recipes.
+
+## Small labels, composed with `needs`
+
+A label can be nothing but a list of other labels:
+
+```
+qemu:
+  check: pacman -Q qemu-full
+  run:   pacman -S --needed --noconfirm qemu-full
+
+libvirt: needs qemu
+  ...
+
+virtualization: needs qemu libvirt virt-manager
+```
+
+`ms install qemu` runs only qemu; a later `ms install virtualization` skips qemu
+because its check already passes. One file per label (`labels/qemu`,
+`labels/virtualization`, ...) so adding something is adding a small file, and
+`ls labels/` shows everything mysystem knows.
+
+## Adding things easily
+
+- **Plain packages need no file.** `ms install gammastep` with no
+  `labels/gammastep` treats it as a pacman package (check `pacman -Q`, run
+  `pacman -S`) and records it for you (a `packages` list or a stub file).
+  Real label files are only for things with more to them than the package.
+- **Config files are captured, not scripted.** Edit the file by hand once, then
+  `ms track /etc/pacman.conf`: ms copies it into the repo and adds a "file
+  content" step. Do it by hand once, then capture it; no hand-written `sed`.
+
+## Forgotten things must never be wiped
+
+Example: gammastep installed with plain `pacman -S`, never added to a label.
+Before any "config is the whole truth" mode:
+
+- **`ms adopt` / `ms status` shows drift**: compare `pacman -Qqe` with the
+  labels and list leftovers ("gammastep is in no label: add / ignore / remove?").
+- **Nothing outside the config is removed silently.** It's "unknown", not "to
+  delete". Removal only for things explicitly marked remove, with the full list
+  shown and confirmed first.
+- **Optional pacman hook** (`/etc/pacman.d/hooks/`) logging installs made
+  outside ms, so `ms adopt` picks them up.
