@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bufio"
 	"context"
 	"fmt"
 	"os"
@@ -11,13 +12,17 @@ import (
 	"mysystem-ms/internal/dotfiles"
 	"mysystem-ms/internal/engine"
 	"mysystem-ms/internal/labels"
+	"mysystem-ms/internal/trying"
 )
 
 const usage = `usage: ms init [owner/repo]       make ~/.config a clone of your GitHub dotfiles repo
        ms [-a]                    list labels and their status (-a: unfold)
        ms <label>...             list labels with all their parts
        ms [-v] plan|install <label>...
-                                 -v: show commands' output as they run`
+                                 -v: show commands' output as they run
+       ms add <package>...        add packages to your labels and install them
+       ms try [package]...        install packages only to try them (no package: list them)
+       ms remove <package>...     uninstall packages you are trying`
 
 func main() {
 	var all, verbose bool
@@ -34,7 +39,7 @@ func main() {
 		}
 		args = args[1:]
 	}
-	if len(args) == 1 && (args[0] == "plan" || args[0] == "install") || len(args) > 2 && args[0] == "init" {
+	if len(args) == 1 && (args[0] == "plan" || args[0] == "install" || args[0] == "add" || args[0] == "remove") || len(args) > 2 && args[0] == "init" {
 		fmt.Fprintln(os.Stderr, usage)
 		os.Exit(2)
 	}
@@ -82,15 +87,38 @@ func run(args []string, unfold, verbose bool) error {
 	}
 	dir := filepath.Join(config, "mysystem", "labels")
 	all, err := labels.LoadDir(dir)
+	if os.IsNotExist(err) {
+		all, err = map[string]engine.Label{}, nil // a new machine: ms add starts it
+	}
+	if err != nil {
+		return err
+	}
+	tried, err := trying.Load(tryingPath())
 	if err != nil {
 		return err
 	}
 	if len(args) == 0 {
 		if len(all) == 0 {
 			fmt.Printf("no labels in %s\n", dir)
-			return nil
+		} else if err := e.List(ctx, all, nil, !unfold); err != nil {
+			return err
 		}
-		return e.List(ctx, all, nil, !unfold)
+		if s := trySummary(tried); s != "" {
+			if e.Color {
+				s = "\x1b[2m" + s + "\x1b[0m"
+			}
+			fmt.Println(s)
+		}
+		return nil
+	}
+	p := &packages{ctx: ctx, e: e, labels: all, dir: dir, trying: tried, in: bufio.NewReader(os.Stdin), out: os.Stdout}
+	switch args[0] {
+	case "add":
+		return p.add(args[1:])
+	case "try":
+		return p.try(args[1:])
+	case "remove":
+		return p.remove(args[1:])
 	}
 	if args[0] != "plan" && args[0] != "install" {
 		return e.List(ctx, all, args, false)
@@ -134,6 +162,17 @@ func openLog() (*os.File, string, error) {
 	path := filepath.Join(dir, "last.log")
 	f, err := os.Create(path)
 	return f, path, err
+}
+
+// tryingPath is where the packages being tried are listed:
+// ~/.local/state/mysystem/trying.
+func tryingPath() string {
+	dir := os.Getenv("XDG_STATE_HOME")
+	if dir == "" {
+		home, _ := os.UserHomeDir()
+		dir = filepath.Join(home, ".local", "state")
+	}
+	return filepath.Join(dir, "mysystem", "trying")
 }
 
 // configDir is ~/.config.

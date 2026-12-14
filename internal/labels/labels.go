@@ -142,3 +142,25 @@ func split(path string, r io.Reader) ([]entry, error) {
 	}
 	return entries, sc.Err()
 }
+
+// PackageText is the label file for a plain pacman package.
+func PackageText(pkg string) string {
+	return fmt.Sprintf("check: pacman -Q %s\nrun:   sudo pacman -S --needed --noconfirm %s\n", pkg, pkg)
+}
+
+// Create writes a new label file in dir, failing if the label exists.
+func Create(dir, name, text string) (string, error) {
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		return "", err
+	}
+	path := filepath.Join(dir, name)
+	f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o644)
+	if err != nil {
+		return "", err
+	}
+	if _, err := f.WriteString(text); err != nil {
+		f.Close()
+		return "", err
+	}
+	return path, f.Close()
+}

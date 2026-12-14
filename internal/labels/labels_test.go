@@ -97,3 +97,27 @@ func TestLoadDirSkipsHidden(t *testing.T) {
 		t.Fatalf("got %#v", got)
 	}
 }
+
+func TestCreatePackageLabel(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "labels")
+	path, err := Create(dir, "fastfetch", PackageText("fastfetch"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	l, err := LoadDir(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := engine.Label{Name: "fastfetch", Steps: []engine.Step{
+		{Check: "pacman -Q fastfetch", Run: "sudo pacman -S --needed --noconfirm fastfetch"},
+	}}
+	if !reflect.DeepEqual(l["fastfetch"], want) {
+		t.Fatalf("got %#v", l["fastfetch"])
+	}
+	if _, err := Create(dir, "fastfetch", "other"); err == nil {
+		t.Fatal("overwrote an existing label")
+	}
+	if b, _ := os.ReadFile(path); string(b) != PackageText("fastfetch") {
+		t.Fatalf("file changed: %q", b)
+	}
+}
