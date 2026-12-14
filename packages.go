@@ -26,8 +26,16 @@ type packages struct {
 	out    io.Writer
 }
 
-// add installs packages and writes a label for each.
+// add installs packages and writes a label for each; with no names, it
+// does that for everything being tried.
 func (p *packages) add(names []string) error {
+	question := "add to your labels and install? [Y/n] "
+	if len(names) == 0 {
+		if names = p.tried(); len(names) == 0 {
+			return nil
+		}
+		question = "add all of them to your labels? [Y/n] "
+	}
 	for _, n := range names {
 		if _, ok := p.labels[n]; ok {
 			return fmt.Errorf("%s is already a label; install it with: ms install %s", n, n)
@@ -36,7 +44,7 @@ func (p *packages) add(names []string) error {
 	if err := p.describe(names); err != nil {
 		return err
 	}
-	if !p.confirm("add to your labels and install? [Y/n] ") {
+	if !p.confirm(question, true) {
 		return nil
 	}
 	for _, n := range names {
@@ -78,7 +86,7 @@ func (p *packages) try(names []string) error {
 	if err := p.describe(names); err != nil {
 		return err
 	}
-	if !p.confirm("install to try? [Y/n] ") {
+	if !p.confirm("install to try? [Y/n] ", true) {
 		return nil
 	}
 	for _, n := range names {
@@ -94,8 +102,20 @@ func (p *packages) try(names []string) error {
 	return nil
 }
 
-// remove uninstalls packages being tried, with the dependencies they brought.
+// remove uninstalls packages being tried, with the dependencies they
+// brought; with no names, everything being tried, once confirmed.
 func (p *packages) remove(names []string) error {
+	if len(names) == 0 {
+		if names = p.tried(); len(names) == 0 {
+			return nil
+		}
+		for _, e := range p.trying.Entries {
+			fmt.Fprintf(p.out, "%-20s %s\n", e.Name, trying.Age(e.Since, time.Now()))
+		}
+		if !p.confirm("remove all of them? [y/N] ", false) {
+			return nil
+		}
+	}
 	for _, n := range names {
 		if !p.trying.Has(n) || !pacman.ValidName(n) {
 			return fmt.Errorf("%s is not being tried; ms remove only removes what you try", n)
@@ -125,6 +145,20 @@ func (p *packages) listTrying() {
 		fmt.Fprintf(p.out, "%-20s %s\n", e.Name, trying.Age(e.Since, time.Now()))
 	}
 	fmt.Fprintln(p.out, "keep with ms add <package>, or remove with ms remove <package>")
+	fmt.Fprintln(p.out, "keep them all with ms add, or remove them all with ms remove")
+}
+
+// tried is the names of the packages being tried, saying so when there are
+// none.
+func (p *packages) tried() []string {
+	var names []string
+	for _, e := range p.trying.Entries {
+		names = append(names, e.Name)
+	}
+	if len(names) == 0 {
+		fmt.Fprintln(p.out, "not trying anything")
+	}
+	return names
 }
 
 // describe prints what the repos say about each package, failing on one that
@@ -140,21 +174,21 @@ func (p *packages) describe(names []string) error {
 	return nil
 }
 
-// confirm asks a yes/no question; yes unless answered no. No answer at all
-// is no.
-func (p *packages) confirm(question string) bool {
+// confirm asks a yes/no question; just Enter means def. No answer at all
+// (the input ended) is no.
+func (p *packages) confirm(question string, def bool) bool {
 	fmt.Fprint(p.out, question)
 	line, err := p.in.ReadString('\n')
 	answer := strings.ToLower(strings.TrimSpace(line))
+	yes := answer == "y" || answer == "yes" || answer == "" && def
 	if err != nil && line == "" {
 		fmt.Fprintln(p.out)
-		answer = "no"
+		yes = false
 	}
-	if answer == "" || answer == "y" || answer == "yes" {
-		return true
+	if !yes {
+		fmt.Fprintln(p.out, "nothing done")
 	}
-	fmt.Fprintln(p.out, "nothing done")
-	return false
+	return yes
 }
 
 // packageLabel is the label of a plain package.

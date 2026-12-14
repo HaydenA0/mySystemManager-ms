@@ -20,9 +20,11 @@ const usage = `usage: ms init [owner/repo]       make ~/.config a clone of your 
        ms <label>...             list labels with all their parts
        ms [-v] plan|install <label>...
                                  -v: show commands' output as they run
-       ms add <package>...        add packages to your labels and install them
        ms try [package]...        install packages only to try them (no package: list them)
-       ms remove <package>...     uninstall packages you are trying`
+       ms add [package]...        add packages to your labels and install them
+                                 (no package: add everything you are trying)
+       ms remove [package]...     uninstall packages you are trying
+                                 (no package: all of them)`
 
 func main() {
 	var all, verbose bool
@@ -39,7 +41,7 @@ func main() {
 		}
 		args = args[1:]
 	}
-	if len(args) == 1 && (args[0] == "plan" || args[0] == "install" || args[0] == "add" || args[0] == "remove") || len(args) > 2 && args[0] == "init" {
+	if len(args) == 1 && (args[0] == "plan" || args[0] == "install") || len(args) > 2 && args[0] == "init" {
 		fmt.Fprintln(os.Stderr, usage)
 		os.Exit(2)
 	}
