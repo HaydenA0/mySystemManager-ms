@@ -3,6 +3,7 @@ package engine
 import (
 	"context"
 	"fmt"
+	"io"
 	"slices"
 	"strings"
 	"testing"
@@ -14,7 +15,7 @@ type countingShell struct {
 	calls map[string]int
 }
 
-func (c *countingShell) Run(_ context.Context, cmd string, _ bool) error {
+func (c *countingShell) Run(_ context.Context, cmd string, _ io.Writer) error {
 	c.calls[cmd]++
 	if c.done[cmd] {
 		return nil

@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"regexp"
 	"strings"
 )
 
@@ -25,10 +26,10 @@ type Label struct {
 	Steps []Step
 }
 
-// Shell runs a shell command; a nil error means it exited 0. When quiet is
-// true the command's output is hidden (used for checks).
+// Shell runs a shell command; a nil error means it exited 0. Its output goes
+// to out, or nowhere when out is nil (used for checks).
 type Shell interface {
-	Run(ctx context.Context, cmd string, quiet bool) error
+	Run(ctx context.Context, cmd string, out io.Writer) error
 }
 
 // Order returns the labels needed to apply targets, each one after everything
@@ -79,13 +80,20 @@ func Order(labels map[string]Label, targets []string) ([]Label, error) {
 }
 
 // Engine applies labels through a Shell, reporting each step to Out.
-// With DryRun it only runs checks and reports what would run; with Color the
-// report uses ANSI colors.
+//
+// The output of commands is hidden: Live shows a running one as a spinner and
+// its latest line (Out must be a terminal of Width columns), and a step that
+// fails shows the end of its output. Verbose shows all output instead. All of
+// it also goes to Log, when set.
 type Engine struct {
-	Shell  Shell
-	Out    io.Writer
-	DryRun bool
-	Color  bool
+	Shell   Shell
+	Out     io.Writer
+	Log     io.Writer
+	DryRun  bool // only run checks, and report what would run
+	Color   bool // ANSI colors in reports
+	Live    bool
+	Width   int
+	Verbose bool
 }
 
 // Apply applies labels in the given order (see Order), stopping at the first
@@ -112,7 +120,7 @@ func (e *Engine) step(ctx context.Context, s Step) error {
 		return ErrInterrupted
 	}
 	if s.Check != "" {
-		err := e.Shell.Run(ctx, s.Check, true)
+		err := e.Shell.Run(ctx, s.Check, nil)
 		// an interrupted check fails, but that says nothing about the system
 		if ctx.Err() != nil {
 			return ErrInterrupted
@@ -126,24 +134,75 @@ func (e *Engine) step(ctx context.Context, s Step) error {
 		e.report(cyan, "○ would run", s.Run)
 		return nil
 	}
-	e.report(yellow, "▶ run", s.Run)
-	err := e.Shell.Run(ctx, s.Run, false)
+	p, err := e.run(ctx, s.Run)
 	if ctx.Err() != nil {
-		return fmt.Errorf("%w (stopped during %q)", ErrInterrupted, s.Run)
+		return ErrInterrupted
 	}
 	if err != nil {
-		return fmt.Errorf("%q failed: %w", s.Run, err)
+		e.showOutput(p)
+		return fmt.Errorf("step failed: %w", err)
 	}
 	if s.Check != "" {
-		err := e.Shell.Run(ctx, s.Check, true)
+		err := e.Shell.Run(ctx, s.Check, nil)
 		if ctx.Err() != nil {
 			return ErrInterrupted
 		}
 		if err != nil {
-			return fmt.Errorf("%q ran but check %q still fails", s.Run, s.Check)
+			e.showOutput(p)
+			return errors.New("step ran, but its check still fails")
 		}
 	}
 	return nil
+}
+
+var sudo = regexp.MustCompile(`\bsudo\b`)
+
+// run runs a step's command, its output shown as Live, Verbose or neither
+// says. The returned progress holds the output; it is nil with Verbose.
+func (e *Engine) run(ctx context.Context, cmd string) (*progress, error) {
+	if e.Log != nil {
+		fmt.Fprintf(e.Log, "\n== %s\n", cmd)
+	}
+	if e.Verbose {
+		e.report(yellow, "▶ run", cmd)
+		out := e.Out
+		if e.Log != nil {
+			out = io.MultiWriter(e.Out, e.Log)
+		}
+		return nil, e.Shell.Run(ctx, cmd, out)
+	}
+
+	p := &progress{log: e.Log}
+	if !e.Live {
+		e.report(yellow, "▶ run", cmd)
+		return p, e.Shell.Run(ctx, cmd, p)
+	}
+	if sudo.MatchString(cmd) {
+		// ask for the password now: the live view would draw over sudo's prompt
+		if err := e.Shell.Run(ctx, "sudo -v", e.Out); err != nil {
+			return p, fmt.Errorf("sudo: %w", err)
+		}
+	}
+	err := e.runLive(ctx, cmd, p)
+	if err != nil {
+		e.report(red, "✗ failed", cmd)
+	} else {
+		e.report(green, "✓ ran", cmd)
+	}
+	return p, err
+}
+
+// failTail is how many lines of a failed step's output are shown.
+const failTail = 20
+
+// showOutput prints the end of a failed step's output in red.
+func (e *Engine) showOutput(p *progress) {
+	if p == nil {
+		return // Verbose: already shown
+	}
+	for _, l := range p.tail(failTail) {
+		fmt.Fprintln(e.Out, e.paint(red, strings.Repeat(" ", 15)+l))
+	}
 }
 
 // report prints a step's status and command, keeping the lines of a

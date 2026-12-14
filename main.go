@@ -6,24 +6,41 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"strings"
 
 	"mysystem-ms/internal/engine"
 	"mysystem-ms/internal/labels"
 )
 
+const usage = `usage: ms [-a]                    list labels and their status (-a: unfold)
+       ms <label>...             list labels with all their parts
+       ms [-v] plan|install <label>...
+                                 -v: show commands' output as they run`
+
 func main() {
+	var all, verbose bool
 	args := os.Args[1:]
+	for len(args) > 0 && strings.HasPrefix(args[0], "-") {
+		switch args[0] {
+		case "-a":
+			all = true
+		case "-v":
+			verbose = true
+		default:
+			fmt.Fprintln(os.Stderr, usage)
+			os.Exit(2)
+		}
+		args = args[1:]
+	}
 	if len(args) == 1 && (args[0] == "plan" || args[0] == "install") {
-		fmt.Fprintln(os.Stderr, "usage: ms [-a]                     list labels and their status (-a: unfold)")
-		fmt.Fprintln(os.Stderr, "       ms <label>                  list one label with all its parts")
-		fmt.Fprintln(os.Stderr, "       ms plan|install <label>...")
+		fmt.Fprintln(os.Stderr, usage)
 		os.Exit(2)
 	}
 	if os.Geteuid() == 0 {
 		fmt.Fprintln(os.Stderr, "ms: don't run ms as root or with sudo; labels use sudo for the commands that need it")
 		os.Exit(2)
 	}
-	if err := run(args); err != nil {
+	if err := run(args, all, verbose); err != nil {
 		msg := "ms: " + err.Error()
 		if colorFor(os.Stderr) {
 			msg = "\x1b[31m" + msg + "\x1b[0m"
@@ -33,7 +50,7 @@ func main() {
 	}
 }
 
-func run(args []string) error {
+func run(args []string, unfold, verbose bool) error {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
 	defer stop()
 
@@ -46,16 +63,19 @@ func run(args []string) error {
 		return err
 	}
 	e := &engine.Engine{
-		Shell: engine.ExecShell{Stdin: os.Stdin, Stdout: os.Stdout, Stderr: os.Stderr},
-		Out:   os.Stdout,
-		Color: colorFor(os.Stdout),
+		Shell:   engine.ExecShell{Stdin: os.Stdin},
+		Out:     os.Stdout,
+		Color:   colorFor(os.Stdout),
+		Live:    isTerminal(os.Stdout),
+		Width:   termWidth(os.Stdout),
+		Verbose: verbose,
 	}
-	if len(args) == 0 || args[0] == "-a" {
+	if len(args) == 0 {
 		if len(all) == 0 {
 			fmt.Printf("no labels in %s\n", dir)
 			return nil
 		}
-		return e.List(ctx, all, nil, len(args) == 0)
+		return e.List(ctx, all, nil, !unfold)
 	}
 	if args[0] != "plan" && args[0] != "install" {
 		return e.List(ctx, all, args, false)
@@ -66,7 +86,34 @@ func run(args []string) error {
 		return err
 	}
 	e.DryRun = args[0] == "plan"
-	return e.Apply(ctx, order)
+	if e.DryRun {
+		return e.Apply(ctx, order)
+	}
+	log, path, err := openLog()
+	if err != nil {
+		return err
+	}
+	defer log.Close()
+	e.Log = log
+	if err := e.Apply(ctx, order); err != nil {
+		return fmt.Errorf("%w\nfull output: %s", err, path)
+	}
+	return nil
+}
+
+// openLog creates ~/.cache/mysystem/last.log, replacing the last run's.
+func openLog() (*os.File, string, error) {
+	dir, err := os.UserCacheDir()
+	if err != nil {
+		return nil, "", err
+	}
+	dir = filepath.Join(dir, "mysystem")
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		return nil, "", err
+	}
+	path := filepath.Join(dir, "last.log")
+	f, err := os.Create(path)
+	return f, path, err
 }
 
 // labelsDir is ~/.config/mysystem/labels.
@@ -76,11 +123,4 @@ func labelsDir() (string, error) {
 		return "", err
 	}
 	return filepath.Join(home, ".config", "mysystem", "labels"), nil
-}
-
-// colorFor reports whether to use colors on f: only on a terminal, and not
-// when NO_COLOR is set (https://no-color.org).
-func colorFor(f *os.File) bool {
-	fi, err := f.Stat()
-	return err == nil && fi.Mode()&os.ModeCharDevice != 0 && os.Getenv("NO_COLOR") == ""
 }

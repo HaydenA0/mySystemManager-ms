@@ -57,7 +57,7 @@ func (e *Engine) Statuses(ctx context.Context, labels map[string]Label, names []
 				continue
 			}
 			s.Checked++
-			if e.Shell.Run(ctx, st.Check, true) == nil {
+			if e.Shell.Run(ctx, st.Check, nil) == nil {
 				s.Passed++
 			}
 		}

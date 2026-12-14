@@ -17,8 +17,8 @@ type fakeShell struct {
 	ran     []string
 }
 
-func (f *fakeShell) Run(_ context.Context, cmd string, quiet bool) error {
-	if quiet {
+func (f *fakeShell) Run(_ context.Context, cmd string, out io.Writer) error {
+	if out == nil {
 		if f.done[cmd] {
 			return nil
 		}
@@ -150,15 +150,15 @@ type interruptingShell struct {
 	cancel context.CancelFunc
 }
 
-func (s *interruptingShell) Run(ctx context.Context, cmd string, quiet bool) error {
+func (s *interruptingShell) Run(ctx context.Context, cmd string, out io.Writer) error {
 	if cmd == s.at {
 		s.cancel()
-		if !quiet {
+		if out != nil {
 			s.ran = append(s.ran, cmd)
 		}
 		return errors.New("interrupted")
 	}
-	return s.fakeShell.Run(ctx, cmd, quiet)
+	return s.fakeShell.Run(ctx, cmd, out)
 }
 
 func TestApplyInterrupted(t *testing.T) {
