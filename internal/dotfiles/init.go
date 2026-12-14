@@ -30,25 +30,47 @@ func RepoURL(repo string) (string, error) {
 
 var ownerRepo = regexp.MustCompile(`^[\w.-]+/[\w.-]+$`)
 
-// Init makes dir a clone of url. The repo is cloned without its files, its
-// .git is moved into dir, then each top-level folder or file of the repo is
-// put in place. One that already exists in dir is overwritten or skipped, as
-// answered on in; an overwritten one is first moved to a backup folder next
-// to dir. A skipped one is left as it is, so git shows how it differs.
-func Init(url, dir string, in io.Reader, out io.Writer) error {
-	if _, err := exec.LookPath("git"); err != nil {
-		return errors.New("git is not installed; install it with: sudo pacman -S git")
-	}
-	if _, err := os.Stat(filepath.Join(dir, ".git")); err == nil {
-		origin, _ := git(dir, "remote", "get-url", "origin")
-		if origin == url || origin == sshURL(url) {
-			fmt.Fprintf(out, "%s is already a clone of %s\n", dir, url)
-			return nil
-		}
-		return fmt.Errorf("%s is already a git repo (origin %q)", dir, origin)
-	}
-	if err := reachable(url); err != nil {
+// Init makes dir a clone of repo (see RepoURL), asking for it on in when it
+// is "". git is installed first if it is missing. The repo is cloned without
+// its files, its .git is moved into dir, then each top-level folder or file of
+// the repo is put in place. One that already exists in dir is overwritten or
+// skipped, as answered on in; an overwritten one is first moved to a backup
+// folder next to dir. A skipped one is left as it is, so git shows how it
+// differs.
+func Init(repo, dir string, in io.Reader, out io.Writer) error {
+	if err := ensureGit(out); err != nil {
 		return err
+	}
+	answers := bufio.NewReader(in)
+	var url string
+	for {
+		r := repo
+		if r == "" {
+			fmt.Fprint(out, "dotfiles repo on GitHub (owner/repo): ")
+			line, err := answers.ReadString('\n')
+			if r = strings.TrimSpace(line); r == "" && err != nil {
+				return errors.New("no repo given")
+			}
+			if r == "" {
+				continue
+			}
+		}
+		var err error
+		url, err = RepoURL(r)
+		if err == nil {
+			var done bool
+			if done, err = alreadyCloned(url, dir, out); done || err != nil {
+				return err
+			}
+			err = reachable(url)
+		}
+		if err == nil {
+			break
+		}
+		if repo != "" {
+			return err
+		}
+		fmt.Fprintln(out, err) // asked: ask again
 	}
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return err
@@ -83,7 +105,6 @@ func Init(url, dir string, in io.Reader, out io.Writer) error {
 	if err != nil {
 		return err
 	}
-	answers := bufio.NewReader(in)
 	backup := ""
 	var skipped []string
 	for _, name := range strings.Split(list, "\n") {
@@ -123,6 +144,42 @@ func Init(url, dir string, in io.Reader, out io.Writer) error {
 	if len(skipped) > 0 {
 		fmt.Fprintf(out, "skipped: %s; see how they differ from the repo with: git -C %s status\n",
 			strings.Join(skipped, ", "), dir)
+	}
+	return nil
+}
+
+// alreadyCloned reports whether dir is already a clone of url, and fails if it
+// is a clone of something else.
+func alreadyCloned(url, dir string, out io.Writer) (bool, error) {
+	if _, err := os.Stat(filepath.Join(dir, ".git")); err != nil {
+		return false, nil
+	}
+	origin, _ := git(dir, "remote", "get-url", "origin")
+	if origin == url || origin == sshURL(url) {
+		fmt.Fprintf(out, "%s is already a clone of %s\n", dir, url)
+		return true, nil
+	}
+	return false, fmt.Errorf("%s is already a git repo (origin %q)", dir, origin)
+}
+
+// installGit installs git with pacman; tests replace it.
+var installGit = func(out io.Writer) error {
+	c := exec.Command("sudo", "pacman", "-S", "--needed", "--noconfirm", "git")
+	c.Stdin, c.Stdout, c.Stderr = os.Stdin, out, out
+	return c.Run()
+}
+
+// ensureGit installs git if it is missing: on a new machine, it usually is.
+func ensureGit(out io.Writer) error {
+	if _, err := exec.LookPath("git"); err == nil {
+		return nil
+	}
+	fmt.Fprintln(out, "git is missing; installing it with: sudo pacman -S git")
+	if err := installGit(out); err != nil {
+		return fmt.Errorf("installing git: %w", err)
+	}
+	if _, err := exec.LookPath("git"); err != nil {
+		return errors.New("git is still missing after installing it")
 	}
 	return nil
 }

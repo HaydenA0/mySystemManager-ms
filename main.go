@@ -13,7 +13,7 @@ import (
 	"mysystem-ms/internal/labels"
 )
 
-const usage = `usage: ms init <owner/repo>       make ~/.config a clone of your GitHub dotfiles repo
+const usage = `usage: ms init [owner/repo]       make ~/.config a clone of your GitHub dotfiles repo
        ms [-a]                    list labels and their status (-a: unfold)
        ms <label>...             list labels with all their parts
        ms [-v] plan|install <label>...
@@ -34,7 +34,7 @@ func main() {
 		}
 		args = args[1:]
 	}
-	if len(args) == 1 && (args[0] == "plan" || args[0] == "install") || len(args) > 0 && args[0] == "init" && len(args) != 2 {
+	if len(args) == 1 && (args[0] == "plan" || args[0] == "install") || len(args) > 2 && args[0] == "init" {
 		fmt.Fprintln(os.Stderr, usage)
 		os.Exit(2)
 	}
@@ -62,11 +62,11 @@ func run(args []string, unfold, verbose bool) error {
 	}
 	// before loading labels: on a new machine, init is what brings them
 	if len(args) > 0 && args[0] == "init" {
-		url, err := dotfiles.RepoURL(args[1])
-		if err != nil {
-			return err
+		repo := ""
+		if len(args) == 2 {
+			repo = args[1]
 		}
-		return dotfiles.Init(url, config, os.Stdin, os.Stdout)
+		return dotfiles.Init(repo, config, os.Stdin, os.Stdout)
 	}
 	dir := filepath.Join(config, "mysystem", "labels")
 	if err != nil {

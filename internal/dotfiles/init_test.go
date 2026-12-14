@@ -1,6 +1,7 @@
 package dotfiles
 
 import (
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -197,4 +198,62 @@ func TestInitChecksTheRepoFirst(t *testing.T) {
 	if _, err := os.Stat(config); err == nil {
 		t.Error("created the config folder for a repo that doesn't exist")
 	}
+}
+
+func TestInitAsksForTheRepo(t *testing.T) {
+	url := repo(t)
+	config := filepath.Join(t.TempDir(), ".config")
+	missing := filepath.Join(t.TempDir(), "nope")
+	// empty, not owner/repo, not reachable: asked again each time
+	answers := "\nnope\n" + missing + "\n" + url + "\n"
+	var out strings.Builder
+	if err := Init("", config, strings.NewReader(answers), &out); err != nil {
+		t.Fatalf("%v\n%s", err, out.String())
+	}
+	if n := strings.Count(out.String(), "(owner/repo): "); n != 4 {
+		t.Errorf("asked %d times, want 4:\n%s", n, out.String())
+	}
+	for _, want := range []string{`"nope" is not a repo`, "no repo at " + missing} {
+		if !strings.Contains(out.String(), want) {
+			t.Errorf("output lacks %q:\n%s", want, out.String())
+		}
+	}
+	if got := read(t, filepath.Join(config, "sway/config")); got != "repo sway" {
+		t.Errorf("got %q", got)
+	}
+	if err := Init("", t.TempDir(), strings.NewReader(""), &strings.Builder{}); err == nil || err.Error() != "no repo given" {
+		t.Errorf("no answer: got %v", err)
+	}
+}
+
+func TestInitInstallsMissingGit(t *testing.T) {
+	realGit, err := exec.LookPath("git")
+	if err != nil {
+		t.Skip("needs git")
+	}
+	bin := t.TempDir()
+	t.Setenv("PATH", bin)
+	installed := false
+	defer func(f func(io.Writer) error) { installGit = f }(installGit)
+	installGit = func(io.Writer) error {
+		installed = true
+		return os.Symlink(realGit, filepath.Join(bin, "git"))
+	}
+
+	var out strings.Builder
+	if err := Init(repo2(t, realGit), filepath.Join(t.TempDir(), ".config"), strings.NewReader(""), &out); err != nil {
+		t.Fatalf("%v\n%s", err, out.String())
+	}
+	if !installed || !strings.Contains(out.String(), "git is missing; installing it") {
+		t.Errorf("installed %v:\n%s", installed, out.String())
+	}
+}
+
+// repo2 is repo, made with git at an absolute path, for when PATH has no git.
+func repo2(t *testing.T, git string) string {
+	t.Helper()
+	path := os.Getenv("PATH")
+	t.Setenv("PATH", filepath.Dir(git)+":"+path)
+	defer t.Setenv("PATH", path)
+	return repo(t)
 }
