@@ -1,8 +1,8 @@
 package main
 
 import (
-	"bufio"
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"os/signal"
@@ -12,6 +12,7 @@ import (
 	"mysystem-ms/internal/dotfiles"
 	"mysystem-ms/internal/engine"
 	"mysystem-ms/internal/labels"
+	"mysystem-ms/internal/prompt"
 	"mysystem-ms/internal/trying"
 )
 
@@ -50,6 +51,9 @@ func main() {
 		os.Exit(2)
 	}
 	if err := run(args, all, verbose); err != nil {
+		if errors.Is(err, prompt.ErrInterrupted) {
+			os.Exit(130) // Ctrl+C at a question: the ^C shown is enough
+		}
 		msg := "ms: " + err.Error()
 		if colorFor(os.Stderr) {
 			msg = "\x1b[31m" + msg + "\x1b[0m"
@@ -71,6 +75,7 @@ func run(args []string, unfold, verbose bool) error {
 		Width:   termWidth(os.Stdout),
 		Verbose: verbose,
 	}
+	u := &ui{in: &prompt.Reader{In: os.Stdin, Out: os.Stdout}, out: os.Stdout, color: e.Color}
 	config, err := configDir()
 	if err != nil {
 		return err
@@ -81,7 +86,7 @@ func run(args []string, unfold, verbose bool) error {
 		if len(args) == 2 {
 			repo = args[1]
 		}
-		return dotfiles.Init(repo, config, os.Stdin, os.Stdout, func() error {
+		return dotfiles.Init(repo, config, u.ask, os.Stdout, func() error {
 			return install(ctx, e, []engine.Label{{Name: "git", Steps: []engine.Step{
 				{Check: "pacman -Q git", Run: "sudo pacman -S --needed --noconfirm git"},
 			}}})
@@ -113,7 +118,7 @@ func run(args []string, unfold, verbose bool) error {
 		}
 		return nil
 	}
-	p := &packages{ctx: ctx, e: e, labels: all, dir: dir, trying: tried, in: bufio.NewReader(os.Stdin), out: os.Stdout}
+	p := &packages{ctx: ctx, e: e, labels: all, dir: dir, trying: tried, ui: u}
 	switch args[0] {
 	case "add":
 		return p.add(args[1:])

@@ -17,8 +17,3 @@ func (e *Engine) paint(style, s string) string {
 	}
 	return "\x1b[" + style + "m" + s + "\x1b[0m"
 }
-
-// Red is s in red, when e.Color is set.
-func (e *Engine) Red(s string) string {
-	return e.paint(red, s)
-}

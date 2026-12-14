@@ -3,7 +3,6 @@
 package dotfiles
 
 import (
-	"bufio"
 	"errors"
 	"fmt"
 	"io"
@@ -30,26 +29,27 @@ func RepoURL(repo string) (string, error) {
 
 var ownerRepo = regexp.MustCompile(`^[\w.-]+/[\w.-]+$`)
 
-// Init makes dir a clone of repo (see RepoURL), asking for it on in when it
-// is "". git is installed first with installGit if it is missing. The repo is cloned without
+// Ask asks a question, with a hint of the answers it takes, and returns the
+// answer.
+type Ask func(question, hint string) (string, error)
+
+// Init makes dir a clone of repo (see RepoURL), asking for it when it is "". git is installed first with installGit if it is missing. The repo is cloned without
 // its files, its .git is moved into dir, then each top-level folder or file of
 // the repo is put in place. One that already exists in dir is overwritten or
-// skipped, as answered on in; an overwritten one is first moved to a backup
+// skipped, as answered; an overwritten one is first moved to a backup
 // folder next to dir. A skipped one is left as it is, so git shows how it
 // differs.
-func Init(repo, dir string, in io.Reader, out io.Writer, installGit func() error) error {
+func Init(repo, dir string, ask Ask, out io.Writer, installGit func() error) error {
 	if err := ensureGit(out, installGit); err != nil {
 		return err
 	}
-	answers := bufio.NewReader(in)
 	var url string
 	for {
 		r := repo
 		if r == "" {
-			fmt.Fprint(out, "dotfiles repo on GitHub (owner/repo): ")
-			line, err := answers.ReadString('\n')
-			if r = strings.TrimSpace(line); r == "" && err != nil {
-				return errors.New("no repo given")
+			var err error
+			if r, err = ask("dotfiles repo on GitHub?", "(owner/repo)"); err != nil {
+				return err
 			}
 			if r == "" {
 				continue
@@ -70,7 +70,7 @@ func Init(repo, dir string, in io.Reader, out io.Writer, installGit func() error
 		if repo != "" {
 			return err
 		}
-		fmt.Fprintln(out, err) // asked: ask again
+		fmt.Fprintln(out, "✗", err) // asked: ask again
 	}
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return err
@@ -114,7 +114,7 @@ func Init(repo, dir string, in io.Reader, out io.Writer, installGit func() error
 		path := filepath.Join(dir, name)
 		note := ""
 		if _, err := os.Lstat(path); err == nil {
-			overwrite, err := ask(answers, out, name)
+			overwrite, err := overwrite(ask, name)
 			if err != nil {
 				return err
 			}
@@ -180,19 +180,18 @@ func ensureGit(out io.Writer, installGit func() error) error {
 	return nil
 }
 
-// ask asks whether to overwrite name, until it gets an answer.
-func ask(in *bufio.Reader, out io.Writer, name string) (bool, error) {
+// overwrite asks whether to overwrite name, until it gets an answer.
+func overwrite(ask Ask, name string) (bool, error) {
 	for {
-		fmt.Fprintf(out, "  %s already exists: [o]verwrite or [s]kip? ", name)
-		line, err := in.ReadString('\n')
-		switch strings.ToLower(strings.TrimSpace(line)) {
+		answer, err := ask(name+" already exists:", "[o]verwrite or [s]kip")
+		if err != nil {
+			return false, fmt.Errorf("%s: %w", name, err)
+		}
+		switch strings.ToLower(answer) {
 		case "o", "overwrite":
 			return true, nil
 		case "s", "skip":
 			return false, nil
-		}
-		if err != nil {
-			return false, fmt.Errorf("no answer for %s", name)
 		}
 	}
 }

@@ -1,6 +1,9 @@
 package dotfiles
 
 import (
+	"errors"
+	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -26,6 +29,21 @@ func repo(t *testing.T) string {
 		}
 	}
 	return dir
+}
+
+// answers is an Ask that writes each question to out and answers with the
+// next line of s, then "no answer".
+func answers(out io.Writer, s string) Ask {
+	lines := strings.Split(s, "\n")
+	return func(question, hint string) (string, error) {
+		fmt.Fprintf(out, "%s %s ", question, hint)
+		if len(lines) <= 1 && (len(lines) == 0 || lines[0] == "") {
+			return "", errors.New("no answer")
+		}
+		answer := lines[0]
+		lines = lines[1:]
+		return strings.TrimSpace(answer), nil
+	}
 }
 
 func write(t *testing.T, dir, name, content string) {
@@ -55,7 +73,7 @@ func TestInitSkipKeepsYoursAndGitShowsIt(t *testing.T) {
 	write(t, config, "other/file", "not in the repo")
 
 	var out strings.Builder
-	if err := Init(url, config, strings.NewReader("s\n"), &out, nil); err != nil {
+	if err := Init(url, config, answers(&out, "s\n"), &out, nil); err != nil {
 		t.Fatalf("%v\n%s", err, out.String())
 	}
 	if got := read(t, filepath.Join(config, "nvim/init.lua")); got != "repo nvim" {
@@ -89,7 +107,7 @@ func TestInitOverwriteBacksUpYours(t *testing.T) {
 
 	// .gitignore comes first; "x" is not an answer and it is asked again
 	var out strings.Builder
-	if err := Init(url, config, strings.NewReader("x\no\noverwrite\n"), &out, nil); err != nil {
+	if err := Init(url, config, answers(&out, "x\no\noverwrite\n"), &out, nil); err != nil {
 		t.Fatalf("%v\n%s", err, out.String())
 	}
 	if got := read(t, filepath.Join(config, "sway/config")); got != "repo sway" {
@@ -116,7 +134,7 @@ func TestInitOverwriteBacksUpYours(t *testing.T) {
 func TestInitIntoMissingFolder(t *testing.T) {
 	url := repo(t)
 	config := filepath.Join(t.TempDir(), ".config")
-	if err := Init(url, config, strings.NewReader(""), &strings.Builder{}, nil); err != nil {
+	if err := Init(url, config, answers(io.Discard, ""), &strings.Builder{}, nil); err != nil {
 		t.Fatal(err)
 	}
 	if got := read(t, filepath.Join(config, "sway/config")); got != "repo sway" {
@@ -131,14 +149,14 @@ func TestInitIntoMissingFolder(t *testing.T) {
 func TestInitAgain(t *testing.T) {
 	url := repo(t)
 	config := filepath.Join(t.TempDir(), ".config")
-	if err := Init(url, config, strings.NewReader(""), &strings.Builder{}, nil); err != nil {
+	if err := Init(url, config, answers(io.Discard, ""), &strings.Builder{}, nil); err != nil {
 		t.Fatal(err)
 	}
 	var out strings.Builder
-	if err := Init(url, config, strings.NewReader(""), &out, nil); err != nil || !strings.Contains(out.String(), "already a clone") {
+	if err := Init(url, config, answers(&out, ""), &out, nil); err != nil || !strings.Contains(out.String(), "already a clone") {
 		t.Errorf("same repo again: %v\n%s", err, out.String())
 	}
-	if err := Init(repo(t), config, strings.NewReader(""), &out, nil); err == nil || !strings.Contains(err.Error(), "already a git repo") {
+	if err := Init(repo(t), config, answers(&out, ""), &out, nil); err == nil || !strings.Contains(err.Error(), "already a git repo") {
 		t.Errorf("other repo: got %v", err)
 	}
 }
@@ -147,8 +165,8 @@ func TestInitNoAnswer(t *testing.T) {
 	url := repo(t)
 	config := filepath.Join(t.TempDir(), ".config")
 	write(t, config, "sway/config", "my sway")
-	err := Init(url, config, strings.NewReader(""), &strings.Builder{}, nil)
-	if err == nil || !strings.Contains(err.Error(), "no answer for sway") {
+	err := Init(url, config, answers(io.Discard, ""), &strings.Builder{}, nil)
+	if err == nil || !strings.Contains(err.Error(), "sway: no answer") {
 		t.Fatalf("got %v", err)
 	}
 	if got := read(t, filepath.Join(config, "sway/config")); got != "my sway" {
@@ -190,7 +208,7 @@ func TestRepoURL(t *testing.T) {
 func TestInitChecksTheRepoFirst(t *testing.T) {
 	config := filepath.Join(t.TempDir(), ".config")
 	missing := filepath.Join(t.TempDir(), "nope")
-	err := Init(missing, config, strings.NewReader(""), &strings.Builder{}, nil)
+	err := Init(missing, config, answers(io.Discard, ""), &strings.Builder{}, nil)
 	if err == nil || !strings.Contains(err.Error(), "no repo at") {
 		t.Fatalf("got %v", err)
 	}
@@ -204,12 +222,12 @@ func TestInitAsksForTheRepo(t *testing.T) {
 	config := filepath.Join(t.TempDir(), ".config")
 	missing := filepath.Join(t.TempDir(), "nope")
 	// empty, not owner/repo, not reachable: asked again each time
-	answers := "\nnope\n" + missing + "\n" + url + "\n"
+	typed := "\nnope\n" + missing + "\n" + url + "\n"
 	var out strings.Builder
-	if err := Init("", config, strings.NewReader(answers), &out, nil); err != nil {
+	if err := Init("", config, answers(&out, typed), &out, nil); err != nil {
 		t.Fatalf("%v\n%s", err, out.String())
 	}
-	if n := strings.Count(out.String(), "(owner/repo): "); n != 4 {
+	if n := strings.Count(out.String(), "(owner/repo) "); n != 4 {
 		t.Errorf("asked %d times, want 4:\n%s", n, out.String())
 	}
 	for _, want := range []string{`"nope" is not a repo`, "no repo at " + missing} {
@@ -220,7 +238,7 @@ func TestInitAsksForTheRepo(t *testing.T) {
 	if got := read(t, filepath.Join(config, "sway/config")); got != "repo sway" {
 		t.Errorf("got %q", got)
 	}
-	if err := Init("", t.TempDir(), strings.NewReader(""), &strings.Builder{}, nil); err == nil || err.Error() != "no repo given" {
+	if err := Init("", t.TempDir(), answers(io.Discard, ""), &strings.Builder{}, nil); err == nil || err.Error() != "no answer" {
 		t.Errorf("no answer: got %v", err)
 	}
 }
@@ -239,7 +257,7 @@ func TestInitInstallsMissingGit(t *testing.T) {
 	}
 
 	var out strings.Builder
-	if err := Init(repo2(t, realGit), filepath.Join(t.TempDir(), ".config"), strings.NewReader(""), &out, installGit); err != nil {
+	if err := Init(repo2(t, realGit), filepath.Join(t.TempDir(), ".config"), answers(&out, ""), &out, installGit); err != nil {
 		t.Fatalf("%v\n%s", err, out.String())
 	}
 	if !installed || !strings.Contains(out.String(), "git is missing, installing it") {

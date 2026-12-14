@@ -20,16 +20,15 @@ import (
 // what the label needs and where its source is, opens the result in the
 // editor, writes it once it is valid, and offers to install it.
 func (p *packages) newLabel(name string) error {
-	if !p.confirm(name+" isn't a pacman package; make a label for it? [Y/n] ", true) {
-		return nil
+	if ok, err := p.confirm(name+" isn't a pacman package; make a label for it?", true); err != nil || !ok {
+		return err
 	}
 	needs, err := p.askNeeds(name)
 	if err != nil {
 		return err
 	}
 	for {
-		fmt.Fprint(p.out, "how do you get it? [b]inary or [s]ource code: ")
-		answer, err := p.line()
+		answer, err := p.ask("how do you get it?", "[b]inary or [s]ource code")
 		if err != nil {
 			return err
 		}
@@ -37,7 +36,7 @@ func (p *packages) newLabel(name string) error {
 			break
 		}
 		if answer == "b" || answer == "binary" {
-			fmt.Fprintln(p.out, "binary installs aren't supported yet; for now, choose source code")
+			p.fail("binary installs aren't supported yet; for now, choose source code")
 		}
 	}
 	repo, err := p.askRepo()
@@ -45,8 +44,7 @@ func (p *packages) newLabel(name string) error {
 		return err
 	}
 	def := "~/dev/projects/" + strings.TrimSuffix(path.Base(repo), ".git")
-	fmt.Fprintf(p.out, "where should it live? [%s] ", def)
-	dir, err := p.line()
+	dir, err := p.ask("where should it live?", "["+def+"]")
 	if err != nil {
 		return err
 	}
@@ -66,11 +64,11 @@ func (p *packages) newLabel(name string) error {
 	if err != nil {
 		return err
 	}
-	fmt.Fprintf(p.out, "created %s\n", file)
+	p.ok("created %s", file)
 	l, _ := labels.Parse(file, name, strings.NewReader(text))
 	p.labels[name] = l
-	if !p.confirm("install it now? [Y/n] ", true) {
-		return nil
+	if ok, err := p.confirm("install it now?", true); err != nil || !ok {
+		return err
 	}
 	order, err := engine.Order(p.labels, []string{name})
 	if err != nil {
@@ -88,12 +86,10 @@ func (p *packages) askNeeds(name string) ([]string, error) {
 	}
 	slices.Sort(have)
 	for {
-		fmt.Fprintln(p.out, "does it need other labels? (Enter: none)")
 		if len(have) > 0 {
-			fmt.Fprintf(p.out, "  your labels: %s\n", strings.Join(have, "  "))
+			p.info("your labels: %s", strings.Join(have, "  "))
 		}
-		fmt.Fprint(p.out, "> ")
-		answer, err := p.line()
+		answer, err := p.ask("does it need other labels?", "(names, or Enter: none)")
 		if err != nil {
 			return nil, err
 		}
@@ -103,16 +99,20 @@ func (p *packages) askNeeds(name string) ([]string, error) {
 				continue
 			}
 			if n == name {
-				fmt.Fprintf(p.out, "%s can't need itself\n", n)
+				p.fail("%s can't need itself", n)
 				ok = false
 				break
 			}
 			if _, err := pacman.Find(n); err != nil {
-				fmt.Fprintf(p.out, "%s is neither a label nor a pacman package\n", n)
+				p.fail("%s is neither a label nor a pacman package", n)
 				ok = false
 				break
 			}
-			if !p.confirm(n+" isn't a label, but it's a pacman package: add it? [Y/n] ", true) {
+			add, err := p.confirm(n+" isn't a label, but it's a pacman package: add it?", true)
+			if err != nil {
+				return nil, err
+			}
+			if !add {
 				ok = false
 				break
 			}
@@ -121,7 +121,7 @@ func (p *packages) askNeeds(name string) ([]string, error) {
 				return nil, err
 			}
 			p.labels[n] = packageLabel(n)
-			fmt.Fprintf(p.out, "created %s\n", file)
+			p.ok("created %s", file)
 		}
 		if ok {
 			return needs, nil
@@ -132,8 +132,7 @@ func (p *packages) askNeeds(name string) ([]string, error) {
 // askRepo asks for the source repo until it is one git can read.
 func (p *packages) askRepo() (string, error) {
 	for {
-		fmt.Fprint(p.out, "source repo on GitHub (owner/repo): ")
-		repo, err := p.line()
+		repo, err := p.ask("source repo on GitHub?", "(owner/repo)")
 		if err != nil {
 			return "", err
 		}
@@ -147,7 +146,7 @@ func (p *packages) askRepo() (string, error) {
 		if err == nil {
 			return repo, nil
 		}
-		fmt.Fprintln(p.out, err)
+		p.fail("%v", err)
 	}
 }
 
@@ -198,9 +197,9 @@ func (p *packages) edit(name, text string) (string, error) {
 		if err == nil {
 			return text, nil
 		}
-		fmt.Fprintln(p.out, p.e.Red(err.Error()))
-		if !p.confirm("edit it again? [Y/n] ", true) {
-			return "", nil
+		p.fail("%v", err)
+		if again, err := p.confirm("edit it again?", true); err != nil || !again {
+			return "", err
 		}
 	}
 }

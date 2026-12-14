@@ -1,12 +1,9 @@
 package main
 
 import (
-	"bufio"
 	"cmp"
 	"context"
-	"errors"
 	"fmt"
-	"io"
 	"os"
 	"path/filepath"
 	"slices"
@@ -28,19 +25,18 @@ type packages struct {
 	labels map[string]engine.Label
 	dir    string // the labels folder
 	trying *trying.List
-	in     *bufio.Reader
-	out    io.Writer
+	*ui
 }
 
 // add installs packages and writes a label for each; with no names, it
 // does that for everything being tried.
 func (p *packages) add(names []string) error {
-	question := "add to your labels and install? [Y/n] "
+	question := "add to your labels and install?"
 	if len(names) == 0 {
 		if names = p.tried(); len(names) == 0 {
 			return nil
 		}
-		question = "add all of them to your labels? [Y/n] "
+		question = "add all of them to your labels?"
 	}
 	for _, n := range names {
 		if _, ok := p.labels[n]; ok {
@@ -56,8 +52,8 @@ func (p *packages) add(names []string) error {
 	if err := p.describe(names); err != nil {
 		return err
 	}
-	if !p.confirm(question, true) {
-		return nil
+	if ok, err := p.confirm(question, true); err != nil || !ok {
+		return err
 	}
 	for _, n := range names {
 		if err := install(p.ctx, p.e, []engine.Label{packageLabel(n)}); err != nil {
@@ -67,12 +63,12 @@ func (p *packages) add(names []string) error {
 		if err != nil {
 			return err
 		}
-		fmt.Fprintf(p.out, "created %s\n", path)
+		p.ok("created %s", path)
 		if p.trying.Has(n) {
 			if err := p.trying.Remove(n); err != nil {
 				return err
 			}
-			fmt.Fprintf(p.out, "no longer trying %s: it's a label now\n", n)
+			p.info("no longer trying %s: it's a label now", n)
 		}
 	}
 	return nil
@@ -98,8 +94,8 @@ func (p *packages) try(names []string) error {
 	if err := p.describe(names); err != nil {
 		return err
 	}
-	if !p.confirm("install to try? [Y/n] ", true) {
-		return nil
+	if ok, err := p.confirm("install to try?", true); err != nil || !ok {
+		return err
 	}
 	for _, n := range names {
 		if err := install(p.ctx, p.e, []engine.Label{packageLabel(n)}); err != nil {
@@ -110,7 +106,8 @@ func (p *packages) try(names []string) error {
 		}
 	}
 	list := strings.Join(names, " ")
-	fmt.Fprintf(p.out, "trying %s: keep with ms add %s, or remove with ms remove %s\n", list, list, list)
+	p.ok("trying %s", list)
+	p.info("keep with ms add %s, or remove with ms remove %s", list, list)
 	return nil
 }
 
@@ -122,8 +119,8 @@ func (p *packages) remove(names []string) error {
 			return nil
 		}
 		p.printTries()
-		if !p.confirm("remove all of them? [y/N] ", false) {
-			return nil
+		if ok, err := p.confirm("remove all of them?", false); err != nil || !ok {
+			return err
 		}
 	}
 	for _, n := range names {
@@ -148,12 +145,12 @@ func (p *packages) remove(names []string) error {
 // listTrying prints what is being tried, for ms try.
 func (p *packages) listTrying() {
 	if len(p.trying.Entries) == 0 {
-		fmt.Fprintln(p.out, "not trying anything")
+		p.info("not trying anything")
 		return
 	}
 	p.printTries()
-	fmt.Fprintln(p.out, "keep with ms add <package>, or remove with ms remove <package>")
-	fmt.Fprintln(p.out, "keep them all with ms add, or remove them all with ms remove")
+	p.info("keep with ms add <package>, or remove with ms remove <package>")
+	p.info("keep them all with ms add, or remove them all with ms remove")
 }
 
 // try is a package being tried, with when its programs were last used.
@@ -178,15 +175,16 @@ func (p *packages) printTries() {
 	sortTries(tries)
 	now := time.Now()
 	for _, t := range tries {
-		use := "use unknown"
+		use := p.paint("2", "use unknown")
 		switch {
 		case !t.known:
 		case t.used.IsZero():
-			use = "never used"
+			use = p.paint("33", "never used")
 		default:
-			use = "used " + ago(t.used, now)
+			use = p.paint("32", "used "+ago(t.used, now))
 		}
-		fmt.Fprintf(p.out, "%-20s %-20s %s\n", t.Name, "tried "+ago(t.Since, now), use)
+		fmt.Fprintf(p.out, "%s %s %s\n", p.paint("1", fmt.Sprintf("%-20s", t.Name)),
+			p.paint("2", fmt.Sprintf("%-20s", "tried "+ago(t.Since, now))), use)
 	}
 }
 
@@ -249,7 +247,7 @@ func (p *packages) tried() []string {
 		names = append(names, e.Name)
 	}
 	if len(names) == 0 {
-		fmt.Fprintln(p.out, "not trying anything")
+		p.info("not trying anything")
 	}
 	return names
 }
@@ -262,36 +260,10 @@ func (p *packages) describe(names []string) error {
 		if err != nil {
 			return err
 		}
-		fmt.Fprintf(p.out, "%s %s  %s  (%s)\n", i.Name, i.Version, i.Description, i.Size)
+		fmt.Fprintf(p.out, "%s %s  %s  %s\n", p.paint("1", i.Name), p.paint("2", i.Version),
+			i.Description, p.paint("2", "("+i.Size+")"))
 	}
 	return nil
-}
-
-// line reads one answer, trimmed.
-func (p *packages) line() (string, error) {
-	s, err := p.in.ReadString('\n')
-	if err != nil && s == "" {
-		fmt.Fprintln(p.out)
-		return "", errors.New("no answer")
-	}
-	return strings.TrimSpace(s), nil
-}
-
-// confirm asks a yes/no question; just Enter means def. No answer at all
-// (the input ended) is no.
-func (p *packages) confirm(question string, def bool) bool {
-	fmt.Fprint(p.out, question)
-	line, err := p.in.ReadString('\n')
-	answer := strings.ToLower(strings.TrimSpace(line))
-	yes := answer == "y" || answer == "yes" || answer == "" && def
-	if err != nil && line == "" {
-		fmt.Fprintln(p.out)
-		yes = false
-	}
-	if !yes {
-		fmt.Fprintln(p.out, "nothing done")
-	}
-	return yes
 }
 
 // packageLabel is the label of a plain package.
