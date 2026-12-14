@@ -56,6 +56,14 @@ func run(args []string, unfold, verbose bool) error {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
 	defer stop()
 
+	e := &engine.Engine{
+		Shell:   engine.ExecShell{Stdin: os.Stdin},
+		Out:     os.Stdout,
+		Color:   colorFor(os.Stdout),
+		Live:    isTerminal(os.Stdout),
+		Width:   termWidth(os.Stdout),
+		Verbose: verbose,
+	}
 	config, err := configDir()
 	if err != nil {
 		return err
@@ -66,23 +74,16 @@ func run(args []string, unfold, verbose bool) error {
 		if len(args) == 2 {
 			repo = args[1]
 		}
-		return dotfiles.Init(repo, config, os.Stdin, os.Stdout)
+		return dotfiles.Init(repo, config, os.Stdin, os.Stdout, func() error {
+			return install(ctx, e, []engine.Label{{Name: "git", Steps: []engine.Step{
+				{Check: "pacman -Q git", Run: "sudo pacman -S --needed --noconfirm git"},
+			}}})
+		})
 	}
 	dir := filepath.Join(config, "mysystem", "labels")
-	if err != nil {
-		return err
-	}
 	all, err := labels.LoadDir(dir)
 	if err != nil {
 		return err
-	}
-	e := &engine.Engine{
-		Shell:   engine.ExecShell{Stdin: os.Stdin},
-		Out:     os.Stdout,
-		Color:   colorFor(os.Stdout),
-		Live:    isTerminal(os.Stdout),
-		Width:   termWidth(os.Stdout),
-		Verbose: verbose,
 	}
 	if len(args) == 0 {
 		if len(all) == 0 {
@@ -103,13 +104,18 @@ func run(args []string, unfold, verbose bool) error {
 	if e.DryRun {
 		return e.Apply(ctx, order)
 	}
+	return install(ctx, e, order)
+}
+
+// install applies labels with e, writing all output to the log file.
+func install(ctx context.Context, e *engine.Engine, labels []engine.Label) error {
 	log, path, err := openLog()
 	if err != nil {
 		return err
 	}
 	defer log.Close()
 	e.Log = log
-	if err := e.Apply(ctx, order); err != nil {
+	if err := e.Apply(ctx, labels); err != nil {
 		return fmt.Errorf("%w\nfull output: %s", err, path)
 	}
 	return nil

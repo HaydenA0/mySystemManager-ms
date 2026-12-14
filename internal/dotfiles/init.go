@@ -31,14 +31,14 @@ func RepoURL(repo string) (string, error) {
 var ownerRepo = regexp.MustCompile(`^[\w.-]+/[\w.-]+$`)
 
 // Init makes dir a clone of repo (see RepoURL), asking for it on in when it
-// is "". git is installed first if it is missing. The repo is cloned without
+// is "". git is installed first with installGit if it is missing. The repo is cloned without
 // its files, its .git is moved into dir, then each top-level folder or file of
 // the repo is put in place. One that already exists in dir is overwritten or
 // skipped, as answered on in; an overwritten one is first moved to a backup
 // folder next to dir. A skipped one is left as it is, so git shows how it
 // differs.
-func Init(repo, dir string, in io.Reader, out io.Writer) error {
-	if err := ensureGit(out); err != nil {
+func Init(repo, dir string, in io.Reader, out io.Writer, installGit func() error) error {
+	if err := ensureGit(out, installGit); err != nil {
 		return err
 	}
 	answers := bufio.NewReader(in)
@@ -162,20 +162,16 @@ func alreadyCloned(url, dir string, out io.Writer) (bool, error) {
 	return false, fmt.Errorf("%s is already a git repo (origin %q)", dir, origin)
 }
 
-// installGit installs git with pacman; tests replace it.
-var installGit = func(out io.Writer) error {
-	c := exec.Command("sudo", "pacman", "-S", "--needed", "--noconfirm", "git")
-	c.Stdin, c.Stdout, c.Stderr = os.Stdin, out, out
-	return c.Run()
-}
-
 // ensureGit installs git if it is missing: on a new machine, it usually is.
-func ensureGit(out io.Writer) error {
+func ensureGit(out io.Writer, installGit func() error) error {
 	if _, err := exec.LookPath("git"); err == nil {
 		return nil
 	}
-	fmt.Fprintln(out, "git is missing; installing it with: sudo pacman -S git")
-	if err := installGit(out); err != nil {
+	if installGit == nil {
+		return errors.New("git is not installed")
+	}
+	fmt.Fprintln(out, "git is missing, installing it")
+	if err := installGit(); err != nil {
 		return fmt.Errorf("installing git: %w", err)
 	}
 	if _, err := exec.LookPath("git"); err != nil {
