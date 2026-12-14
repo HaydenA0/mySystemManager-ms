@@ -2,10 +2,15 @@ package main
 
 import (
 	"bufio"
+	"cmp"
 	"context"
 	"fmt"
 	"io"
+	"os"
+	"path/filepath"
+	"slices"
 	"strings"
+	"syscall"
 	"time"
 
 	"mysystem-ms/internal/engine"
@@ -109,9 +114,7 @@ func (p *packages) remove(names []string) error {
 		if names = p.tried(); len(names) == 0 {
 			return nil
 		}
-		for _, e := range p.trying.Entries {
-			fmt.Fprintf(p.out, "%-20s %s\n", e.Name, trying.Age(e.Since, time.Now()))
-		}
+		p.printTries()
 		if !p.confirm("remove all of them? [y/N] ", false) {
 			return nil
 		}
@@ -141,11 +144,94 @@ func (p *packages) listTrying() {
 		fmt.Fprintln(p.out, "not trying anything")
 		return
 	}
-	for _, e := range p.trying.Entries {
-		fmt.Fprintf(p.out, "%-20s %s\n", e.Name, trying.Age(e.Since, time.Now()))
-	}
+	p.printTries()
 	fmt.Fprintln(p.out, "keep with ms add <package>, or remove with ms remove <package>")
 	fmt.Fprintln(p.out, "keep them all with ms add, or remove them all with ms remove")
+}
+
+// try is a package being tried, with when its programs were last used.
+type try struct {
+	trying.Entry
+	used  time.Time // zero: never used since it is tried
+	known bool      // false: it has no programs, so use can't be told
+}
+
+// printTries prints what is being tried, most recently used first, then
+// never used, then those whose use can't be told.
+func (p *packages) printTries() {
+	var tries []try
+	for _, e := range p.trying.Entries {
+		files, _ := pacman.Files(e.Name)
+		used, known := lastUsed(files)
+		if !used.After(e.Since) {
+			used = time.Time{} // installing it is not using it
+		}
+		tries = append(tries, try{e, used, known})
+	}
+	sortTries(tries)
+	now := time.Now()
+	for _, t := range tries {
+		use := "use unknown"
+		switch {
+		case !t.known:
+		case t.used.IsZero():
+			use = "never used"
+		default:
+			use = "used " + ago(t.used, now)
+		}
+		fmt.Fprintf(p.out, "%-20s %-20s %s\n", t.Name, "tried "+ago(t.Since, now), use)
+	}
+}
+
+// sortTries puts the most recently used first, then the never used, then
+// those whose use is unknown; ties stay in the order they were tried.
+func sortTries(tries []try) {
+	rank := func(t try) int {
+		switch {
+		case !t.known:
+			return 2
+		case t.used.IsZero():
+			return 1
+		}
+		return 0
+	}
+	slices.SortStableFunc(tries, func(a, b try) int {
+		if r := cmp.Compare(rank(a), rank(b)); r != 0 {
+			return r
+		}
+		return b.used.Compare(a.used)
+	})
+}
+
+// lastUsed is when the most recently used of a package's programs was last
+// started, from their access times. known is false when it has no programs.
+func lastUsed(files []string) (last time.Time, known bool) {
+	for _, f := range files {
+		if filepath.Base(filepath.Dir(f)) != "bin" {
+			continue
+		}
+		fi, err := os.Stat(f)
+		if err != nil || !fi.Mode().IsRegular() {
+			continue
+		}
+		st, ok := fi.Sys().(*syscall.Stat_t)
+		if !ok {
+			continue
+		}
+		known = true
+		if a := time.Unix(st.Atim.Unix()); a.After(last) {
+			last = a
+		}
+	}
+	return last, known
+}
+
+// ago says how long before now t was: "today", "1 day ago", "3 days ago".
+func ago(t, now time.Time) string {
+	if a := trying.Age(t, now); a != "today" {
+		return a + " ago"
+	}
+	return "today"
 }
 
 // tried is the names of the packages being tried, saying so when there are

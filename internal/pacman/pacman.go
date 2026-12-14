@@ -72,3 +72,15 @@ func parse(out string) Info {
 	}
 	return i
 }
+
+// Files lists the files an installed package put on the system.
+func Files(pkg string) ([]string, error) {
+	if !ValidName(pkg) {
+		return nil, fmt.Errorf("%q is not a package name", pkg)
+	}
+	out, err := command("-Qlq", pkg).Output()
+	if err != nil {
+		return nil, fmt.Errorf("%s is not installed", pkg)
+	}
+	return strings.Fields(string(out)), nil
+}
