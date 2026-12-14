@@ -74,3 +74,18 @@ cause is behind the `...`, and you have to run `ms <label>` to find it.
 
 Fix for later: fold only the parts that are done, and always show the ones that
 aren't (`... 4 more, all done`).
+
+## Remember an unfinished step
+
+If ms is stopped in the middle of a step (Ctrl+C, power cut, crash), rerunning
+already resumes: finished steps pass their check and are skipped. But nothing
+tells you where it stopped. Before each step, write down "running step 2 of
+libvirt" and clear it after; if the next run finds the note, warn:
+
+```
+last run stopped during libvirt step 2: "systemctl enable --now libvirtd"; rerunning it
+```
+
+Goes with a rule for writing labels: every `run:` must be safe to run twice
+(`pacman -S --needed`, "start the network only if it isn't active"), since an
+interrupted step will be run again.
