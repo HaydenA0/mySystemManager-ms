@@ -5,50 +5,60 @@ import (
 	"fmt"
 	"os"
 	"os/signal"
+	"os/user"
+	"path/filepath"
 
 	"mysystem-ms/internal/engine"
+	"mysystem-ms/internal/labels"
 )
-
-// labels is hardcoded until the parser exists and they move to labels/ files.
-var labels = map[string]engine.Label{
-	"qemu": {Name: "qemu", Steps: []engine.Step{
-		{Check: "pacman -Q qemu-full", Run: "pacman -S --needed --noconfirm qemu-full"},
-	}},
-	"libvirt": {Name: "libvirt", Needs: []string{"qemu"}, Steps: []engine.Step{
-		{Check: "pacman -Q libvirt dnsmasq", Run: "pacman -S --needed --noconfirm libvirt dnsmasq"},
-		{Check: "systemctl is-enabled libvirtd && systemctl is-active libvirtd", Run: "systemctl enable --now libvirtd"},
-		{Check: "id -nG anasr | grep -qw libvirt", Run: "usermod -aG libvirt anasr"},
-		{
-			Check: "virsh -c qemu:///system net-info default | grep -q 'Autostart:.*yes' && virsh -c qemu:///system net-info default | grep -q 'Active:.*yes'",
-			Run:   "virsh -c qemu:///system net-autostart default && (virsh -c qemu:///system net-info default | grep -q 'Active:.*yes' || virsh -c qemu:///system net-start default)",
-		},
-	}},
-	"virt-manager": {Name: "virt-manager", Needs: []string{"libvirt"}, Steps: []engine.Step{
-		{Check: "pacman -Q virt-manager", Run: "pacman -S --needed --noconfirm virt-manager"},
-	}},
-	"virtualization": {Name: "virtualization", Needs: []string{"qemu", "libvirt", "virt-manager"}},
-}
 
 func main() {
 	if len(os.Args) < 3 || (os.Args[1] != "plan" && os.Args[1] != "install") {
 		fmt.Fprintln(os.Stderr, "usage: ms plan|install <label>...")
 		os.Exit(2)
 	}
+	if err := run(os.Args[1] == "plan", os.Args[2:]); err != nil {
+		fmt.Fprintln(os.Stderr, "ms:", err)
+		os.Exit(1)
+	}
+}
+
+func run(dryRun bool, targets []string) error {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
 	defer stop()
 
-	order, err := engine.Order(labels, os.Args[2:])
+	dir, err := labelsDir()
 	if err != nil {
-		fmt.Fprintln(os.Stderr, "ms:", err)
-		os.Exit(1)
+		return err
+	}
+	all, err := labels.LoadDir(dir)
+	if err != nil {
+		return err
+	}
+	order, err := engine.Order(all, targets)
+	if err != nil {
+		return err
 	}
 	e := &engine.Engine{
 		Shell:  engine.ExecShell{Stdin: os.Stdin, Stdout: os.Stdout, Stderr: os.Stderr},
 		Out:    os.Stdout,
-		DryRun: os.Args[1] == "plan",
+		DryRun: dryRun,
 	}
-	if err := e.Apply(ctx, order); err != nil {
-		fmt.Fprintln(os.Stderr, "ms:", err)
-		os.Exit(1)
+	return e.Apply(ctx, order)
+}
+
+// labelsDir is ~/.config/mysystem/labels of the user running ms; under sudo,
+// the user who ran sudo, not root.
+func labelsDir() (string, error) {
+	home, err := os.UserHomeDir()
+	if name := os.Getenv("SUDO_USER"); name != "" {
+		var u *user.User
+		if u, err = user.Lookup(name); err == nil {
+			home = u.HomeDir
+		}
 	}
+	if err != nil {
+		return "", err
+	}
+	return filepath.Join(home, ".config", "mysystem", "labels"), nil
 }
