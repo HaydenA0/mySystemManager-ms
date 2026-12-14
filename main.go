@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"os"
 	"os/signal"
-	"os/user"
 	"path/filepath"
 
 	"mysystem-ms/internal/engine"
@@ -18,6 +17,10 @@ func main() {
 		fmt.Fprintln(os.Stderr, "usage: ms [-a]                     list labels and their status (-a: unfold)")
 		fmt.Fprintln(os.Stderr, "       ms <label>                  list one label with all its parts")
 		fmt.Fprintln(os.Stderr, "       ms plan|install <label>...")
+		os.Exit(2)
+	}
+	if os.Geteuid() == 0 {
+		fmt.Fprintln(os.Stderr, "ms: don't run ms as root or with sudo; labels use sudo for the commands that need it")
 		os.Exit(2)
 	}
 	if err := run(args); err != nil {
@@ -66,16 +69,9 @@ func run(args []string) error {
 	return e.Apply(ctx, order)
 }
 
-// labelsDir is ~/.config/mysystem/labels of the user running ms; under sudo,
-// the user who ran sudo, not root.
+// labelsDir is ~/.config/mysystem/labels.
 func labelsDir() (string, error) {
 	home, err := os.UserHomeDir()
-	if name := os.Getenv("SUDO_USER"); name != "" {
-		var u *user.User
-		if u, err = user.Lookup(name); err == nil {
-			home = u.HomeDir
-		}
-	}
 	if err != nil {
 		return "", err
 	}
