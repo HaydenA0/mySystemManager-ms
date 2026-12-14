@@ -102,14 +102,14 @@ func (e *Engine) Apply(ctx context.Context, labels []Label) error {
 
 func (e *Engine) step(ctx context.Context, s Step) error {
 	if s.Check != "" && e.Shell.Run(ctx, s.Check, true) == nil {
-		fmt.Fprintf(e.Out, "  ok         %s\n", s.Check)
+		e.report("ok", s.Check)
 		return nil
 	}
 	if e.DryRun {
-		fmt.Fprintf(e.Out, "  would run  %s\n", s.Run)
+		e.report("would run", s.Run)
 		return nil
 	}
-	fmt.Fprintf(e.Out, "  run        %s\n", s.Run)
+	e.report("run", s.Run)
 	if err := e.Shell.Run(ctx, s.Run, false); err != nil {
 		return fmt.Errorf("%q failed: %w", s.Run, err)
 	}
@@ -117,4 +117,11 @@ func (e *Engine) step(ctx context.Context, s Step) error {
 		return fmt.Errorf("%q ran but check %q still fails", s.Run, s.Check)
 	}
 	return nil
+}
+
+// report prints a step's status and command, keeping the lines of a
+// multi-line command aligned.
+func (e *Engine) report(status, cmd string) {
+	cmd = strings.ReplaceAll(cmd, "\n", "\n"+strings.Repeat(" ", 13))
+	fmt.Fprintf(e.Out, "  %-9s  %s\n", status, cmd)
 }
