@@ -4,6 +4,7 @@ package engine
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"strings"
@@ -87,7 +88,8 @@ type Engine struct {
 
 // Apply applies labels in the given order (see Order), stopping at the first
 // step that fails. After a step runs, its check is run again to confirm it
-// actually worked.
+// actually worked. When ctx is cancelled (Ctrl+C), the command running is
+// left to finish and Apply stops before the next one.
 func (e *Engine) Apply(ctx context.Context, labels []Label) error {
 	for _, l := range labels {
 		fmt.Fprintln(e.Out, l.Name)
@@ -100,21 +102,44 @@ func (e *Engine) Apply(ctx context.Context, labels []Label) error {
 	return nil
 }
 
+// ErrInterrupted is returned when ctx is cancelled while applying.
+var ErrInterrupted = errors.New("interrupted; run again to continue")
+
 func (e *Engine) step(ctx context.Context, s Step) error {
-	if s.Check != "" && e.Shell.Run(ctx, s.Check, true) == nil {
-		e.report("ok", s.Check)
-		return nil
+	if ctx.Err() != nil {
+		return ErrInterrupted
+	}
+	if s.Check != "" {
+		err := e.Shell.Run(ctx, s.Check, true)
+		// an interrupted check fails, but that says nothing about the system
+		if ctx.Err() != nil {
+			return ErrInterrupted
+		}
+		if err == nil {
+			e.report("ok", s.Check)
+			return nil
+		}
 	}
 	if e.DryRun {
 		e.report("would run", s.Run)
 		return nil
 	}
 	e.report("run", s.Run)
-	if err := e.Shell.Run(ctx, s.Run, false); err != nil {
+	err := e.Shell.Run(ctx, s.Run, false)
+	if ctx.Err() != nil {
+		return fmt.Errorf("%w (stopped during %q)", ErrInterrupted, s.Run)
+	}
+	if err != nil {
 		return fmt.Errorf("%q failed: %w", s.Run, err)
 	}
-	if s.Check != "" && e.Shell.Run(ctx, s.Check, true) != nil {
-		return fmt.Errorf("%q ran but check %q still fails", s.Run, s.Check)
+	if s.Check != "" {
+		err := e.Shell.Run(ctx, s.Check, true)
+		if ctx.Err() != nil {
+			return ErrInterrupted
+		}
+		if err != nil {
+			return fmt.Errorf("%q ran but check %q still fails", s.Run, s.Check)
+		}
 	}
 	return nil
 }

@@ -141,3 +141,49 @@ func TestDryRunNeverRuns(t *testing.T) {
 		t.Fatalf("output:\n%s", out.String())
 	}
 }
+
+// interruptingShell cancels the context while running the command at, as
+// Ctrl+C would; the command then fails, as an interrupted one does.
+type interruptingShell struct {
+	fakeShell
+	at     string
+	cancel context.CancelFunc
+}
+
+func (s *interruptingShell) Run(ctx context.Context, cmd string, quiet bool) error {
+	if cmd == s.at {
+		s.cancel()
+		if !quiet {
+			s.ran = append(s.ran, cmd)
+		}
+		return errors.New("interrupted")
+	}
+	return s.fakeShell.Run(ctx, cmd, quiet)
+}
+
+func TestApplyInterrupted(t *testing.T) {
+	labels := []Label{
+		{Name: "libvirt", Steps: []Step{
+			{Check: "pacman -Q libvirt", Run: "pacman -S libvirt"},
+			{Check: "systemctl is-active libvirtd", Run: "systemctl enable --now libvirtd"},
+		}},
+	}
+	for _, at := range []string{"pacman -Q libvirt", "pacman -S libvirt"} {
+		ctx, cancel := context.WithCancel(context.Background())
+		sh := &interruptingShell{fakeShell: fakeShell{done: map[string]bool{}}, at: at, cancel: cancel}
+		e := &Engine{Shell: sh, Out: io.Discard}
+		err := e.Apply(ctx, labels)
+		if !errors.Is(err, ErrInterrupted) {
+			t.Errorf("interrupted at %q: got %v", at, err)
+		}
+		// an interrupted check must not count as "not done" and lead to a run;
+		// an interrupted run must not be followed by the next step
+		want := []string(nil)
+		if at == "pacman -S libvirt" {
+			want = []string{"pacman -S libvirt"}
+		}
+		if !slices.Equal(sh.ran, want) {
+			t.Errorf("interrupted at %q: ran %v, want %v", at, sh.ran, want)
+		}
+	}
+}

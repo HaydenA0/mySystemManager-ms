@@ -101,6 +101,9 @@ func (e *Engine) List(ctx context.Context, labels map[string]Label, names []stri
 	}
 
 	status := e.Statuses(ctx, labels, names)
+	if ctx.Err() != nil {
+		return ErrInterrupted
+	}
 	for _, name := range names {
 		fmt.Fprintf(e.Out, "%-*s   %s\n", width, name, status[name])
 		order, _ := Order(labels, []string{name})
