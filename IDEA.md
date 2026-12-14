@@ -64,6 +64,36 @@ Before any "config is the whole truth" mode:
 - **Optional pacman hook** (`/etc/pacman.d/hooks/`) logging installs made
   outside ms, so `ms adopt` picks them up.
 
+### `ms adopt` must see more than `pacman -Qqe`
+
+- **Edited config files in `/etc`.** pacman keeps the original of every config
+  file it installs and flags the ones that changed
+  (`pacman -Qii`, `Backup Files: /etc/pacman.conf [modified]`). Each is a
+  candidate for `ms track`. On the main machine: `pacman.conf`, `mirrorlist`,
+  `mkinitcpio.conf`, `default/grub`, `locale.gen`, `lightdm.conf`,
+  `environment`, `libvirt/network.conf`, `conf.d/wireless-regdom`.
+  Ignore the ones that are always machine-specific: `fstab`, `passwd`,
+  `group`, `shells`, `subuid`, `subgid`, `resolv.conf`.
+- **Tools from outside pacman**: `~/.local/bin`, `~/go/bin`, `~/.cargo/bin`,
+  `npm -g`. ms can't know how each got there, so it can't write their labels;
+  it lists the ones no label mentions ("unknown: gopls, in ~/go/bin") and the
+  label questions (`ms add <name>`) take it from there.
+- **Not ms's job**: what tools manage themselves from config ms already brings
+  (mason.nvim's servers come from the nvim config).
+
+## Test labels on a clean system: `make vm-test LABEL=...`
+
+A check only says "it's there", not "it would install on a clean system": if
+mitt's `install.sh` starts using `jq`, which the main machine has, `command -v
+mitt` still passes and the missing `needs: jq` goes unnoticed. Building a
+sandbox into ms is out of scope; the VM already is the clean system, but
+testing there by hand gets skipped. One command, in the Makefile:
+
+1. `virsh snapshot-revert` the VM to its clean snapshot
+2. copy ms and the labels (`copy-vm`)
+3. run `ms install <label>` in the VM over SSH
+4. report ✓, or the failed step's red output
+
 ## Problems
 
 ### Folding in `ms` can hide what needs attention
