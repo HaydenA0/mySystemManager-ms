@@ -84,3 +84,92 @@ func Files(pkg string) ([]string, error) {
 	}
 	return strings.Fields(string(out)), nil
 }
+
+// Chosen lists the packages installed explicitly that no other package
+// requires: the ones someone asked for by name. Packages that are only an
+// optional extra of another are included.
+func Chosen() ([]string, error) {
+	out, err := command("-Qqett").Output()
+	if err != nil {
+		return nil, fmt.Errorf("pacman -Qqett: %w", err)
+	}
+	return strings.Fields(string(out)), nil
+}
+
+// Foreign lists installed packages that aren't from the repos: the AUR ones.
+func Foreign() map[string]bool {
+	out, _ := command("-Qqm").Output()
+	foreign := map[string]bool{}
+	for _, p := range strings.Fields(string(out)) {
+		foreign[p] = true
+	}
+	return foreign
+}
+
+// Descriptions gives the description of each installed package, in one call.
+func Descriptions(pkgs []string) map[string]string {
+	if len(pkgs) == 0 {
+		return nil
+	}
+	out, _ := command(append([]string{"-Qi"}, pkgs...)...).Output()
+	return parseDescriptions(string(out))
+}
+
+func parseDescriptions(out string) map[string]string {
+	desc := map[string]string{}
+	name := ""
+	for _, line := range strings.Split(out, "\n") {
+		key, value, ok := strings.Cut(line, ":")
+		if !ok || strings.HasPrefix(line, " ") {
+			continue
+		}
+		switch strings.TrimSpace(key) {
+		case "Name":
+			name = strings.TrimSpace(value)
+		case "Description":
+			desc[name] = strings.TrimSpace(value)
+		}
+	}
+	return desc
+}
+
+// FileLists gives the files of each installed package, in one call.
+func FileLists(pkgs []string) map[string][]string {
+	if len(pkgs) == 0 {
+		return nil
+	}
+	out, _ := command(append([]string{"-Ql"}, pkgs...)...).Output()
+	files := map[string][]string{}
+	for _, line := range strings.Split(string(out), "\n") {
+		if pkg, file, ok := strings.Cut(line, " "); ok {
+			files[pkg] = append(files[pkg], file)
+		}
+	}
+	return files
+}
+
+// Removal lists what removing pkgs would remove: them, and what was installed
+// only for them.
+func Removal(pkgs []string) ([]string, error) {
+	out, err := command(append([]string{"-Rsp", "--print-format", "%n"}, pkgs...)...).CombinedOutput()
+	if err != nil {
+		return nil, fmt.Errorf("pacman: %s", strings.TrimSpace(string(out)))
+	}
+	return strings.Fields(string(out)), nil
+}
+
+// ModifiedConfigs lists the config files that packages installed and that
+// were changed since.
+func ModifiedConfigs() []string {
+	out, _ := command("-Qii").Output()
+	var files []string
+	for _, line := range strings.Split(string(out), "\n") {
+		if f, ok := strings.CutSuffix(strings.TrimSpace(line), " [modified]"); ok {
+			if _, after, ok := strings.Cut(f, ": "); ok {
+				f = after // the first one, on the "Backup Files :" line
+			}
+			files = append(files, strings.TrimSpace(f))
+		}
+	}
+	return files
+}

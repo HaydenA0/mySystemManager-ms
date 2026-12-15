@@ -40,3 +40,20 @@ func TestValidName(t *testing.T) {
 		}
 	}
 }
+
+func TestParseDescriptions(t *testing.T) {
+	out := `Name            : htop
+Version         : 3.4.1-1
+Description     : Interactive process viewer
+Optional Deps   : lsof: show files opened by a process
+                  strace: attach to a running process
+Required By     : None
+
+Name            : btop
+Description     : A monitor of system resources
+`
+	got := parseDescriptions(out)
+	if got["htop"] != "Interactive process viewer" || got["btop"] != "A monitor of system resources" || len(got) != 2 {
+		t.Fatalf("got %v", got)
+	}
+}

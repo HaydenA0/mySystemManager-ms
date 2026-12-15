@@ -7,6 +7,7 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"mysystem-ms/internal/dotfiles"
@@ -27,7 +28,9 @@ const usage = `usage: ms init [owner/repo]       make ~/.config a clone of your 
        ms remove [package]...     uninstall packages you are trying
                                  (no package: all of them)
        ms edit <label>            change a label in your editor, checked when you save
-       ms need <label> <name>...  add to what a label needs (new packages become labels)`
+       ms need <label> <name>...  add to what a label needs (new packages become labels)
+       ms adopt [--used]          put packages in no label into labels, ignore or remove them
+                                 (--used: only those used in the last 30 days)`
 
 func main() {
 	var all, verbose bool
@@ -133,6 +136,8 @@ func run(args []string, unfold, verbose bool) error {
 		return p.editLabel(args[1])
 	case "need":
 		return p.need(args[1], args[2:])
+	case "adopt":
+		return p.adopt(slices.Contains(args[1:], "--used"))
 	}
 	if args[0] != "plan" && args[0] != "install" {
 		return e.List(ctx, all, args, false)
