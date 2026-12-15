@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"os/signal"
 	"path/filepath"
@@ -20,7 +21,8 @@ import (
 const usage = `usage: ms init [owner/repo]       make ~/.config a clone of your GitHub dotfiles repo
        ms [-a]                    list labels and their status (-a: unfold)
        ms <label>...             list labels with all their parts
-       ms [-v] plan|install <label>...
+       ms [-v] plan|install [label]...
+                                 (no label: all of them)
                                  -v: show commands' output as they run
        ms try [package]...        install packages only to try them (no package: list them)
        ms add [package]...        add packages to your labels and install them
@@ -47,8 +49,7 @@ func main() {
 		}
 		args = args[1:]
 	}
-	if len(args) == 1 && (args[0] == "plan" || args[0] == "install") ||
-		len(args) > 0 && (args[0] == "edit" && len(args) != 2 || args[0] == "need" && len(args) < 3) || len(args) > 2 && args[0] == "init" {
+	if len(args) > 0 && (args[0] == "edit" && len(args) != 2 || args[0] == "need" && len(args) < 3) || len(args) > 2 && args[0] == "init" {
 		fmt.Fprintln(os.Stderr, usage)
 		os.Exit(2)
 	}
@@ -143,7 +144,11 @@ func run(args []string, unfold, verbose bool) error {
 		return e.List(ctx, all, args, false)
 	}
 
-	order, err := engine.Order(all, args[1:])
+	targets := args[1:]
+	if len(targets) == 0 { // everything: one order, each label once
+		targets = slices.Sorted(maps.Keys(all))
+	}
+	order, err := engine.Order(all, targets)
 	if err != nil {
 		return err
 	}
