@@ -111,5 +111,5 @@ func (p *packages) offerInstall(name, text string) error {
 	if err != nil {
 		return err
 	}
-	return install(p.ctx, p.e, order)
+	return install(p.ctx, p.e, p.ui, order)
 }

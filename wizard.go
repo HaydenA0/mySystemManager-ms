@@ -74,7 +74,7 @@ func (p *packages) newLabel(name string) error {
 	if err != nil {
 		return err
 	}
-	return install(p.ctx, p.e, order)
+	return install(p.ctx, p.e, p.ui, order)
 }
 
 // askNeeds asks which labels name needs. A pacman package that isn't a label

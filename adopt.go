@@ -318,7 +318,7 @@ func (p *packages) applyAdoption(a *adoption, cands []candidate) error {
 			Check: "! pacman -Qq " + list + " 2>/dev/null | grep -q .",
 			Run:   "sudo pacman -Rns --noconfirm " + list,
 		}}}
-		if err := install(p.ctx, p.e, []engine.Label{l}); err != nil {
+		if err := install(p.ctx, p.e, p.ui, []engine.Label{l}); err != nil {
 			return err
 		}
 	}

@@ -1,11 +1,13 @@
 package main
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
 	"maps"
 	"os"
+	"os/exec"
 	"os/signal"
 	"path/filepath"
 	"slices"
@@ -94,7 +96,7 @@ func run(args []string, unfold, verbose bool) error {
 			repo = args[1]
 		}
 		return dotfiles.Init(repo, config, u.ask, os.Stdout, func() error {
-			return install(ctx, e, []engine.Label{{Name: "git", Steps: []engine.Step{
+			return install(ctx, e, u, []engine.Label{{Name: "git", Steps: []engine.Step{
 				{Check: "pacman -Q git", Run: "sudo pacman -S --needed --noconfirm git"},
 			}}})
 		})
@@ -156,21 +158,55 @@ func run(args []string, unfold, verbose bool) error {
 	if e.DryRun {
 		return e.Apply(ctx, order)
 	}
-	return install(ctx, e, order)
+	return install(ctx, e, u, order)
 }
 
-// install applies labels with e, writing all output to the log file.
-func install(ctx context.Context, e *engine.Engine, labels []engine.Label) error {
+// install applies labels with e, writing all output to the log file. When
+// pacman failed because its package lists are out of date, it offers to
+// upgrade the system and tries again.
+func install(ctx context.Context, e *engine.Engine, u *ui, labels []engine.Label) error {
+	path, err := apply(ctx, e, labels)
+	if err == nil || errors.Is(err, engine.ErrInterrupted) {
+		return err
+	}
+	if b, _ := os.ReadFile(path); !outdatedLists(string(b)) {
+		return err
+	}
+	u.info("pacman asked the mirrors for versions they no longer have: your package lists are out of date")
+	if ok, qerr := u.confirm("upgrade the system now (sudo pacman -Syu) and try again?", true); qerr != nil || !ok {
+		return cmp.Or(qerr, err)
+	}
+	// in the open, not behind the live view: pacman shows what it will
+	// upgrade and asks before doing it
+	up := exec.Command("sudo", "pacman", "-Syu")
+	up.Stdin, up.Stdout, up.Stderr = os.Stdin, os.Stdout, os.Stderr
+	if err := up.Run(); err != nil {
+		return fmt.Errorf("system upgrade: %w", err)
+	}
+	_, err = apply(ctx, e, labels)
+	return err
+}
+
+// apply applies labels with e, writing all output to the log file, whose
+// path it returns.
+func apply(ctx context.Context, e *engine.Engine, labels []engine.Label) (string, error) {
 	log, path, err := openLog()
 	if err != nil {
-		return err
+		return "", err
 	}
 	defer log.Close()
 	e.Log = log
 	if err := e.Apply(ctx, labels); err != nil {
-		return fmt.Errorf("%w\nfull output: %s", err, path)
+		return path, fmt.Errorf("%w\nfull output: %s", err, path)
 	}
-	return nil
+	return path, nil
+}
+
+// outdatedLists tells whether pacman failed because the mirrors no longer
+// have the versions in its package lists: they were replaced since the
+// lists were last refreshed (pacman -Sy).
+func outdatedLists(output string) bool {
+	return strings.Contains(output, "failed retrieving file") && strings.Contains(output, "returned error: 404")
 }
 
 // openLog creates ~/.cache/mysystem/last.log, replacing the last run's.

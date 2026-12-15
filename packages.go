@@ -56,7 +56,7 @@ func (p *packages) add(names []string) error {
 		return err
 	}
 	for _, n := range names {
-		if err := install(p.ctx, p.e, []engine.Label{packageLabel(n)}); err != nil {
+		if err := install(p.ctx, p.e, p.ui, []engine.Label{packageLabel(n)}); err != nil {
 			return err
 		}
 		path, err := labels.Create(p.dir, n, labels.PackageText(n))
@@ -98,7 +98,7 @@ func (p *packages) try(names []string) error {
 		return err
 	}
 	for _, n := range names {
-		if err := install(p.ctx, p.e, []engine.Label{packageLabel(n)}); err != nil {
+		if err := install(p.ctx, p.e, p.ui, []engine.Label{packageLabel(n)}); err != nil {
 			return err
 		}
 		if err := p.trying.Add(n, time.Now()); err != nil {
@@ -132,7 +132,7 @@ func (p *packages) remove(names []string) error {
 		l := engine.Label{Name: n, Steps: []engine.Step{
 			{Check: "! pacman -Q " + n, Run: "sudo pacman -Rns --noconfirm " + n},
 		}}
-		if err := install(p.ctx, p.e, []engine.Label{l}); err != nil {
+		if err := install(p.ctx, p.e, p.ui, []engine.Label{l}); err != nil {
 			return err
 		}
 		if err := p.trying.Remove(n); err != nil {
