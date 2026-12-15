@@ -249,7 +249,7 @@ func split(path string, r io.Reader) ([]entry, error) {
 
 // PackageText is the label file for a plain pacman package.
 func PackageText(pkg string) string {
-	return fmt.Sprintf("check: pacman -Q %s\nrun:   sudo pacman -S --needed --noconfirm %s\n", pkg, pkg)
+	return "packages: " + pkg + "\n"
 }
 
 // Create writes a new label file in dir, failing if the label exists.
