@@ -197,3 +197,56 @@ func TestAddNeeds(t *testing.T) {
 		}
 	}
 }
+
+func TestParsePackagesAndAUR(t *testing.T) {
+	src := `# browsers
+packages: firefox
+          chromium
+aur:      brave-bin
+`
+	got, err := Parse("browser", "browser", strings.NewReader(src))
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := engine.Label{
+		Name:  "browser",
+		Needs: []string{"yay"},
+		Steps: []engine.Step{
+			{Check: "pacman -Q firefox chromium", Run: "sudo pacman -S --needed --noconfirm firefox chromium"},
+			{
+				Check: "pacman -Q brave-bin",
+				Run: "sudo -v\nyay -S --needed --noconfirm --answerclean None --answerdiff None" +
+					" --answeredit None --sudoloop brave-bin",
+			},
+		},
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("got  %#v\nwant %#v", got, want)
+	}
+
+	// yay is needed once, even when the label already says so
+	got, err = Parse("x", "x", strings.NewReader("needs: yay git\naur: a\naur: b\n"))
+	if err != nil || !reflect.DeepEqual(got.Needs, []string{"yay", "git"}) {
+		t.Fatalf("got %v, %v", got.Needs, err)
+	}
+	// and yay's own label can't need itself
+	got, err = Parse("yay", "yay", strings.NewReader("aur: yay-bin\n"))
+	if err != nil || len(got.Needs) != 0 {
+		t.Fatalf("yay label: got %v, %v", got.Needs, err)
+	}
+}
+
+func TestParsePackagesErrors(t *testing.T) {
+	for _, tc := range []struct{ src, want string }{
+		{"packages:\n", "f:1: empty packages:"},
+		{"aur:\n", "f:1: empty aur:"},
+		{"packages: firefox $(id)\n", `"$(id)" is not a package name`},
+		{"aur: Brave\n", `"Brave" is not a package name`},
+		{"check: x\npackages: a\nrun: y\n", "packages: after a check: with no run:"},
+	} {
+		_, err := Parse("f", "f", strings.NewReader(tc.src))
+		if err == nil || !strings.Contains(err.Error(), tc.want) {
+			t.Errorf("%q: got %v, want %q", tc.src, err, tc.want)
+		}
+	}
+}

@@ -12,6 +12,12 @@
 //
 //	clone: HaydenA0/Mitt-Git- ~/dev/projects/Mitt-Git-
 //
+//	packages: firefox chromium
+//	aur:      brave-bin spotify
+//
+// packages: is a step that installs pacman packages, and aur: one that
+// installs AUR packages with yay (so the label needs yay).
+//
 // clone: is a step that clones a repo (owner/repo on GitHub, or a url) into a
 // folder if it isn't there, pulling over HTTPS and pushing over SSH. The
 // steps after it run from that folder, with $ROOT set to it.
@@ -23,10 +29,12 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"mysystem-ms/internal/dotfiles"
 	"mysystem-ms/internal/engine"
+	"mysystem-ms/internal/pacman"
 )
 
 // LoadDir reads every label file in dir. Hidden files and folders are skipped.
@@ -99,6 +107,7 @@ func Parse(path, name string, r io.Reader) (engine.Label, error) {
 	var check *entry
 	seenNeeds := false
 	root := "" // the folder of clone:, once seen
+	needsYay := false
 	for _, e := range entries {
 		errf := func(format string, a ...any) error {
 			return fmt.Errorf("%s:%d: %s", path, e.line, fmt.Sprintf(format, a...))
@@ -149,14 +158,56 @@ func Parse(path, name string, r io.Reader) (engine.Label, error) {
 				return l, errf("%v", err)
 			}
 			l.Steps = append(l.Steps, cloneStep(url, root))
+		case "packages", "aur":
+			if check != nil {
+				return l, errf("%s: after a check: with no run:", e.key)
+			}
+			names := strings.Fields(strings.Join(e.lines, " "))
+			if len(names) == 0 {
+				return l, errf("empty %s:", e.key)
+			}
+			for _, n := range names {
+				if !pacman.ValidName(n) {
+					return l, errf("%q is not a package name", n)
+				}
+			}
+			if e.key == "packages" {
+				l.Steps = append(l.Steps, packagesStep(names))
+				break
+			}
+			l.Steps = append(l.Steps, aurStep(names))
+			if name != "yay" {
+				needsYay = true
+			}
 		default:
-			return l, errf("unknown keyword %q (want needs:, clone:, check: or run:)", e.key)
+			return l, errf("unknown keyword %q (want needs:, packages:, aur:, clone:, check: or run:)", e.key)
 		}
 	}
 	if check != nil {
 		return l, fmt.Errorf("%s:%d: check: with no run: after it", path, check.line)
 	}
+	if needsYay && !slices.Contains(l.Needs, "yay") {
+		l.Needs = append(l.Needs, "yay")
+	}
 	return l, nil
+}
+
+// packagesStep installs pacman packages.
+func packagesStep(names []string) engine.Step {
+	list := strings.Join(names, " ")
+	return engine.Step{Check: "pacman -Q " + list, Run: "sudo pacman -S --needed --noconfirm " + list}
+}
+
+// aurStep installs AUR packages with yay, which never stops to ask. yay asks
+// for the sudo password itself, mid-build, while ms hides its output: sudo -v
+// makes ms ask first, and --sudoloop keeps it valid through long builds.
+func aurStep(names []string) engine.Step {
+	list := strings.Join(names, " ")
+	return engine.Step{
+		Check: "pacman -Q " + list,
+		Run: "sudo -v\nyay -S --needed --noconfirm --answerclean None --answerdiff None" +
+			" --answeredit None --sudoloop " + list,
+	}
 }
 
 // split turns the file into entries, joining indented lines onto the keyword
