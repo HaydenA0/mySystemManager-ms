@@ -25,7 +25,8 @@ const usage = `usage: ms init [owner/repo]       make ~/.config a clone of your 
        ms add [package]...        add packages to your labels and install them
                                  (no package: add everything you are trying)
        ms remove [package]...     uninstall packages you are trying
-                                 (no package: all of them)`
+                                 (no package: all of them)
+       ms edit <label>            change a label in your editor, checked when you save`
 
 func main() {
 	var all, verbose bool
@@ -42,7 +43,8 @@ func main() {
 		}
 		args = args[1:]
 	}
-	if len(args) == 1 && (args[0] == "plan" || args[0] == "install") || len(args) > 2 && args[0] == "init" {
+	if len(args) == 1 && (args[0] == "plan" || args[0] == "install") ||
+		len(args) > 0 && args[0] == "edit" && len(args) != 2 || len(args) > 2 && args[0] == "init" {
 		fmt.Fprintln(os.Stderr, usage)
 		os.Exit(2)
 	}
@@ -126,6 +128,8 @@ func run(args []string, unfold, verbose bool) error {
 		return p.try(args[1:])
 	case "remove":
 		return p.remove(args[1:])
+	case "edit":
+		return p.editLabel(args[1])
 	}
 	if args[0] != "plan" && args[0] != "install" {
 		return e.List(ctx, all, args, false)
