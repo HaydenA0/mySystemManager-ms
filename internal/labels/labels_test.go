@@ -168,3 +168,32 @@ func TestParseCloneErrors(t *testing.T) {
 		}
 	}
 }
+
+func TestAddNeeds(t *testing.T) {
+	for _, tc := range []struct{ text, want string }{
+		{ // added to the existing line, the rest untouched
+			"# my shell\nneeds: git\n\ncheck: pacman -Q zsh\nrun:   x\n",
+			"# my shell\nneeds: git fzf eza\n\ncheck: pacman -Q zsh\nrun:   x\n",
+		},
+		{ // no needs: line: after the comments at the top
+			"# night light\n# more\ncheck: pacman -Q gammastep\nrun:   x\n",
+			"# night light\n# more\nneeds: fzf eza\ncheck: pacman -Q gammastep\nrun:   x\n",
+		},
+		{ // no comments either: first line
+			"check: a\nrun: b\n",
+			"needs: fzf eza\ncheck: a\nrun: b\n",
+		},
+		{ // continuation lines of needs: stay
+			"needs: git   \n  go\nrun: x\n",
+			"needs: git fzf eza\n  go\nrun: x\n",
+		},
+	} {
+		got := AddNeeds(tc.text, []string{"fzf", "eza"})
+		if got != tc.want {
+			t.Errorf("got:\n%s\nwant:\n%s", got, tc.want)
+		}
+		if _, err := Parse("f", "f", strings.NewReader(got)); err != nil {
+			t.Errorf("result doesn't parse: %v\n%s", err, got)
+		}
+	}
+}

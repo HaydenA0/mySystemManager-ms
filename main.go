@@ -26,7 +26,8 @@ const usage = `usage: ms init [owner/repo]       make ~/.config a clone of your 
                                  (no package: add everything you are trying)
        ms remove [package]...     uninstall packages you are trying
                                  (no package: all of them)
-       ms edit <label>            change a label in your editor, checked when you save`
+       ms edit <label>            change a label in your editor, checked when you save
+       ms need <label> <name>...  add to what a label needs (new packages become labels)`
 
 func main() {
 	var all, verbose bool
@@ -44,7 +45,7 @@ func main() {
 		args = args[1:]
 	}
 	if len(args) == 1 && (args[0] == "plan" || args[0] == "install") ||
-		len(args) > 0 && args[0] == "edit" && len(args) != 2 || len(args) > 2 && args[0] == "init" {
+		len(args) > 0 && (args[0] == "edit" && len(args) != 2 || args[0] == "need" && len(args) < 3) || len(args) > 2 && args[0] == "init" {
 		fmt.Fprintln(os.Stderr, usage)
 		os.Exit(2)
 	}
@@ -130,6 +131,8 @@ func run(args []string, unfold, verbose bool) error {
 		return p.remove(args[1:])
 	case "edit":
 		return p.editLabel(args[1])
+	case "need":
+		return p.need(args[1], args[2:])
 	}
 	if args[0] != "plan" && args[0] != "install" {
 		return e.List(ctx, all, args, false)

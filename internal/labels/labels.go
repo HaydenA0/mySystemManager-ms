@@ -217,3 +217,22 @@ func Create(dir, name, text string) (string, error) {
 	}
 	return path, f.Close()
 }
+
+// AddNeeds adds names to the needs: line of a label file's text, keeping the
+// rest as it is. Without a needs: line, one is added after the comments at
+// the top.
+func AddNeeds(text string, names []string) string {
+	lines := strings.Split(text, "\n")
+	for i, l := range lines {
+		if strings.HasPrefix(l, "needs:") {
+			lines[i] = strings.TrimRight(l, " \t") + " " + strings.Join(names, " ")
+			return strings.Join(lines, "\n")
+		}
+	}
+	i := 0
+	for i < len(lines) && strings.HasPrefix(strings.TrimSpace(lines[i]), "#") {
+		i++
+	}
+	needs := "needs: " + strings.Join(names, " ")
+	return strings.Join(append(lines[:i:i], append([]string{needs}, lines[i:]...)...), "\n")
+}
