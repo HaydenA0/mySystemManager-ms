@@ -100,7 +100,7 @@ func TestLoadDirSkipsHidden(t *testing.T) {
 
 func TestCreatePackageLabel(t *testing.T) {
 	dir := filepath.Join(t.TempDir(), "labels")
-	path, err := Create(dir, "fastfetch", PackageText("fastfetch"))
+	path, err := Create(dir, "fastfetch", PackageText("fastfetch", false))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -117,7 +117,7 @@ func TestCreatePackageLabel(t *testing.T) {
 	if _, err := Create(dir, "fastfetch", "other"); err == nil {
 		t.Fatal("overwrote an existing label")
 	}
-	if b, _ := os.ReadFile(path); string(b) != PackageText("fastfetch") {
+	if b, _ := os.ReadFile(path); string(b) != PackageText("fastfetch", false) {
 		t.Fatalf("file changed: %q", b)
 	}
 }

@@ -1,6 +1,9 @@
 package pacman
 
-import "testing"
+import (
+	"errors"
+	"testing"
+)
 
 const fastfetch = `Repository      : extra
 Name            : fastfetch
@@ -55,5 +58,27 @@ Description     : A monitor of system resources
 	got := parseDescriptions(out)
 	if got["htop"] != "Interactive process viewer" || got["btop"] != "A monitor of system resources" || len(got) != 2 {
 		t.Fatalf("got %v", got)
+	}
+}
+
+func TestParseAUR(t *testing.T) {
+	answer := `{"resultcount":2,"type":"multiinfo","version":5,"results":[
+		{"Name":"spotify-launcher-git","Version":"1-1","Description":"not this one","NumVotes":1,"OutOfDate":null,"Maintainer":"x"},
+		{"Name":"spotify","Version":"1:1.2.50-1","Description":"A proprietary music streaming service","NumVotes":412,"OutOfDate":1765000000,"Maintainer":null}]}`
+	got, err := parseAUR("spotify", []byte(answer))
+	want := Info{
+		Name: "spotify", Version: "1:1.2.50-1", Description: "A proprietary music streaming service",
+		AUR: true, Votes: 412, OutOfDate: true, Orphan: true,
+	}
+	if err != nil || got != want {
+		t.Fatalf("got  %+v, %v\nwant %+v", got, err, want)
+	}
+
+	none := `{"resultcount":0,"results":[],"type":"multiinfo","version":5}`
+	if _, err := parseAUR("nope", []byte(none)); !errors.Is(err, ErrNotFound) {
+		t.Errorf("not in the AUR: got %v", err)
+	}
+	if _, err := parseAUR("x", []byte(`{"error":"Incorrect request type specified.","results":[]}`)); err == nil || errors.Is(err, ErrNotFound) {
+		t.Errorf("AUR error: got %v", err)
 	}
 }

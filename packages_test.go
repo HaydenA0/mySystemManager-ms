@@ -4,9 +4,11 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
+	"mysystem-ms/internal/pacman"
 	"mysystem-ms/internal/trying"
 )
 
@@ -75,6 +77,28 @@ func TestAgo(t *testing.T) {
 	} {
 		if got := ago(when, now); got != want {
 			t.Errorf("%v: got %q, want %q", when, got, want)
+		}
+	}
+}
+
+func TestPackageLabelAUR(t *testing.T) {
+	l := packageLabel(pacman.Info{Name: "google-chrome", AUR: true})
+	if !slices.Equal(l.Needs, []string{"yay"}) || len(l.Steps) != 1 || !strings.Contains(l.Steps[0].Run, "yay -S") {
+		t.Errorf("AUR package label: %+v", l)
+	}
+	if l := packageLabel(pacman.Info{Name: "fastfetch"}); len(l.Needs) != 0 || !strings.Contains(l.Steps[0].Run, "pacman -S") {
+		t.Errorf("repo package label: %+v", l)
+	}
+}
+
+func TestOrigin(t *testing.T) {
+	for want, i := range map[string]pacman.Info{
+		"1.2 MiB":       {Size: "1.2 MiB"},
+		"AUR, 12 votes": {AUR: true, Votes: 12},
+		"AUR, 0 votes, flagged out of date, orphaned": {AUR: true, OutOfDate: true, Orphan: true},
+	} {
+		if got := origin(i); got != want {
+			t.Errorf("got %q, want %q", got, want)
 		}
 	}
 }

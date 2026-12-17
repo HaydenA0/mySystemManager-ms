@@ -3,7 +3,9 @@ package main
 import (
 	"cmp"
 	"context"
+	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -43,23 +45,23 @@ func (p *packages) add(names []string) error {
 			return fmt.Errorf("%s is already a label; install it with: ms install %s", n, n)
 		}
 	}
+	infos, err := p.describe(names)
 	// one name that isn't a package: a label of its own, made by asking
-	if len(names) == 1 && pacman.ValidName(names[0]) {
-		if _, err := pacman.Find(names[0]); err != nil {
-			return p.newLabel(names[0])
-		}
+	if len(names) == 1 && errors.Is(err, pacman.ErrNotFound) {
+		return p.newLabel(names[0])
 	}
-	if err := p.describe(names); err != nil {
+	if err != nil {
 		return err
 	}
 	if ok, err := p.confirm(question, true); err != nil || !ok {
 		return err
 	}
-	for _, n := range names {
-		if err := install(p.ctx, p.e, p.ui, []engine.Label{packageLabel(n)}); err != nil {
+	for _, i := range infos {
+		n := i.Name
+		if err := p.installPackage(i); err != nil {
 			return err
 		}
-		path, err := labels.Create(p.dir, n, labels.PackageText(n))
+		path, err := labels.Create(p.dir, n, labels.PackageText(n, i.AUR))
 		if err != nil {
 			return err
 		}
@@ -91,17 +93,18 @@ func (p *packages) try(names []string) error {
 			return fmt.Errorf("%s is already installed, there is nothing to try", n)
 		}
 	}
-	if err := p.describe(names); err != nil {
+	infos, err := p.describe(names)
+	if err != nil {
 		return err
 	}
 	if ok, err := p.confirm("install to try?", true); err != nil || !ok {
 		return err
 	}
-	for _, n := range names {
-		if err := install(p.ctx, p.e, p.ui, []engine.Label{packageLabel(n)}); err != nil {
+	for _, i := range infos {
+		if err := p.installPackage(i); err != nil {
 			return err
 		}
-		if err := p.trying.Add(n, time.Now()); err != nil {
+		if err := p.trying.Add(i.Name, time.Now()); err != nil {
 			return err
 		}
 	}
@@ -253,23 +256,55 @@ func (p *packages) tried() []string {
 }
 
 // describe prints what the repos say about each package, failing on one that
-// isn't there.
-func (p *packages) describe(names []string) error {
+// describe looks packages up, in the repos then in the AUR, and shows each
+// on a line: the AUR's are marked, with their votes.
+func (p *packages) describe(names []string) ([]pacman.Info, error) {
+	var infos []pacman.Info
 	for _, n := range names {
-		i, err := pacman.Find(n)
+		i, err := pacman.Lookup(n)
 		if err != nil {
-			return err
+			return nil, err
 		}
+		infos = append(infos, i)
 		fmt.Fprintf(p.out, "%s %s  %s  %s\n", p.paint("1", i.Name), p.paint("2", i.Version),
-			i.Description, p.paint("2", "("+i.Size+")"))
+			i.Description, p.paint("2", "("+origin(i)+")"))
 	}
-	return nil
+	return infos, nil
+}
+
+// origin is where a package comes from, as shown after it: its size for the
+// repos, or the AUR with its votes and what's wrong with it.
+func origin(i pacman.Info) string {
+	if !i.AUR {
+		return i.Size
+	}
+	s := fmt.Sprintf("AUR, %d votes", i.Votes)
+	if i.OutOfDate {
+		s += ", flagged out of date"
+	}
+	if i.Orphan {
+		s += ", orphaned"
+	}
+	return s
 }
 
 // packageLabel is the label of a plain package.
-func packageLabel(pkg string) engine.Label {
-	l, _ := labels.Parse(pkg, pkg, strings.NewReader(labels.PackageText(pkg)))
+func packageLabel(i pacman.Info) engine.Label {
+	l, _ := labels.Parse(i.Name, i.Name, strings.NewReader(labels.PackageText(i.Name, i.AUR)))
 	return l
+}
+
+// installPackage installs a package's label after the labels it needs: yay,
+// for one from the AUR.
+func (p *packages) installPackage(i pacman.Info) error {
+	l := packageLabel(i)
+	all := maps.Clone(p.labels)
+	all[l.Name] = l
+	order, err := engine.Order(all, []string{l.Name})
+	if err != nil {
+		return err
+	}
+	return install(p.ctx, p.e, p.ui, order)
 }
 
 // trySummary is the line ms shows under the labels, or "" when not trying

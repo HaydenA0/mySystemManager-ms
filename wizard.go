@@ -1,6 +1,7 @@
 package main
 
 import (
+	"errors"
 	"fmt"
 	"maps"
 	"os"
@@ -20,7 +21,7 @@ import (
 // what the label needs and where its source is, opens the result in the
 // editor, writes it once it is valid, and offers to install it.
 func (p *packages) newLabel(name string) error {
-	if ok, err := p.confirm(name+" isn't a pacman package; make a label for it?", true); err != nil || !ok {
+	if ok, err := p.confirm(name+" isn't in the repos or the AUR; make a label for it?", true); err != nil || !ok {
 		return err
 	}
 	needs, err := p.askNeeds(name)
@@ -105,7 +106,7 @@ func (p *packages) askNeeds(name string) ([]string, error) {
 }
 
 // resolveNeeds makes sure each of needs is a label, offering to add the ones
-// that are pacman packages. ok is false, with the reason shown, when one
+// that are packages, from the repos or the AUR. ok is false, with the reason shown, when one
 // can't be.
 func (p *packages) resolveNeeds(name string, needs []string) (ok bool, err error) {
 	for _, n := range needs {
@@ -116,19 +117,27 @@ func (p *packages) resolveNeeds(name string, needs []string) (ok bool, err error
 			p.fail("%s can't need itself", n)
 			return false, nil
 		}
-		if _, err := pacman.Find(n); err != nil {
-			p.fail("%s is neither a label nor a pacman package", n)
+		i, err := pacman.Lookup(n)
+		if errors.Is(err, pacman.ErrNotFound) {
+			p.fail("%s is neither a label nor a package", n)
 			return false, nil
 		}
-		add, err := p.confirm(n+" isn't a label, but it's a pacman package: add it?", true)
-		if err != nil || !add {
-			return false, err
-		}
-		file, err := labels.Create(p.dir, n, labels.PackageText(n))
 		if err != nil {
 			return false, err
 		}
-		p.labels[n] = packageLabel(n)
+		where := "a pacman package"
+		if i.AUR {
+			where = "in the AUR (" + strings.TrimPrefix(origin(i), "AUR, ") + ")"
+		}
+		add, err := p.confirm(n+" isn't a label, but it's "+where+": add it?", true)
+		if err != nil || !add {
+			return false, err
+		}
+		file, err := labels.Create(p.dir, n, labels.PackageText(n, i.AUR))
+		if err != nil {
+			return false, err
+		}
+		p.labels[n] = packageLabel(i)
 		p.ok("created %s", file)
 	}
 	return true, nil

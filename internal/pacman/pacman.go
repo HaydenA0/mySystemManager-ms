@@ -1,5 +1,5 @@
-// Package pacman asks pacman about packages. It never changes anything:
-// installing and removing go through labels and the engine.
+// Package pacman asks pacman, and the AUR, about packages. It never changes
+// anything: installing and removing go through labels and the engine.
 package pacman
 
 import (
@@ -10,9 +10,14 @@ import (
 	"strings"
 )
 
-// Info is what the repos say about a package.
+// Info is what the repos or the AUR say about a package.
 type Info struct {
-	Name, Version, Description, Size string
+	Name, Version, Description, Size string // Size: in the repos only
+
+	AUR       bool // from the AUR, not the repos
+	Votes     int
+	OutOfDate bool // flagged out of date
+	Orphan    bool // no maintainer
 }
 
 var name = regexp.MustCompile(`^[a-z0-9@._+-]+$`)

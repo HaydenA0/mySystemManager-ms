@@ -247,8 +247,12 @@ func split(path string, r io.Reader) ([]entry, error) {
 	return entries, sc.Err()
 }
 
-// PackageText is the label file for a plain pacman package.
-func PackageText(pkg string) string {
+// PackageText is the label file for a plain package, from the repos or,
+// when aur is set, from the AUR.
+func PackageText(pkg string, aur bool) string {
+	if aur {
+		return "aur: " + pkg + "\n"
+	}
 	return "packages: " + pkg + "\n"
 }
 
